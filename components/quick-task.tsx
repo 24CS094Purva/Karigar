@@ -16,8 +16,13 @@ import { format } from "date-fns"
 import { cn } from "@/lib/utils"
 import { useEmployees, useCreateTask } from "@/hooks/use-api"
 import { useToast } from "@/hooks/use-toast"
+import { useLanguage } from "@/components/language-provider"
 
-export function QuickTask() {
+interface QuickTaskProps {
+  onClose?: () => void
+}
+
+export function QuickTask({ onClose }: QuickTaskProps) {
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [assignedTo, setAssignedTo] = useState("")
@@ -25,6 +30,7 @@ export function QuickTask() {
   const [deadline, setDeadline] = useState<Date | undefined>(undefined)
 
   const { toast } = useToast()
+  const { t } = useLanguage()
   const { data: employees = [] } = useEmployees()
   const createTaskMutation = useCreateTask()
 
@@ -44,10 +50,10 @@ export function QuickTask() {
       await createTaskMutation.mutateAsync({
         title: title.trim(),
         description: description.trim(),
-        employeeId: assignedTo, // Fixed: was assignedTo, now employeeId
+        employeeId: assignedTo,
         priority,
-        deadline: deadline.toISOString(),
-        isCompleted: false, // Fixed: was status: "pending", now isCompleted: false
+        deadline: format(deadline, "yyyy-MM-dd"),
+        isCompleted: false,
       })
 
       toast({
@@ -61,10 +67,11 @@ export function QuickTask() {
       setAssignedTo("")
       setPriority("medium")
       setDeadline(undefined)
-    } catch {
+      onClose?.()
+    } catch (error) {
       toast({
         title: "Error",
-        description: "Failed to create task. Please try again.",
+        description: error instanceof Error ? error.message : "Failed to create task. Please try again.",
         variant: "destructive",
       })
     }
@@ -80,37 +87,37 @@ export function QuickTask() {
           <span className="rounded-full border border-amber-400/30 bg-amber-500/15 p-2">
             <CheckSquare className="h-4 w-4 text-amber-300" />
           </span>
-          Quick Task Assignment
+          {t("dashboard.quickTaskTitle")}
         </CardTitle>
       </CardHeader>
       <CardContent className="pt-5">
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2 rounded-xl border border-border/50 bg-background/40 p-4">
-            <Label htmlFor="quick-title">Task Title *</Label>
+            <Label htmlFor="quick-title">{t("tasks.taskTitle")} *</Label>
             <Input
               id="quick-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Enter task title"
+              placeholder={t("tasks.taskTitle")}
               required
             />
 
-            <Label htmlFor="quick-description" className="mt-3 block">Description</Label>
+            <Label htmlFor="quick-description" className="mt-3 block">{t("tasks.description")}</Label>
             <Textarea
               id="quick-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Enter task description"
+              placeholder={t("tasks.description")}
               rows={3}
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-border/50 bg-background/40 p-4">
             <div className="space-y-2">
-              <Label>Assign To *</Label>
+              <Label>{t("tasks.assignTo")} *</Label>
               <Select value={assignedTo} onValueChange={setAssignedTo}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select employee" />
+                  <SelectValue placeholder={t("tasks.selectEmployee")} />
                 </SelectTrigger>
                 <SelectContent>
                   {employees.map((employee) => (
@@ -123,21 +130,21 @@ export function QuickTask() {
             </div>
 
             <div className="space-y-2">
-              <Label>Priority</Label>
+              <Label>{t("tasks.priority")}</Label>
               <Select value={priority} onValueChange={(value: "low" | "medium" | "high") => setPriority(value)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="low">{t("tasks.low")}</SelectItem>
+                  <SelectItem value="medium">{t("tasks.medium")}</SelectItem>
+                  <SelectItem value="high">{t("tasks.high")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="space-y-2 sm:col-span-2">
-              <Label>Deadline *</Label>
+              <Label>{t("tasks.deadline")} *</Label>
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
@@ -145,7 +152,7 @@ export function QuickTask() {
                     className={cn("w-full justify-start text-left font-normal", !deadline && "text-muted-foreground")}
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
-                    {deadline ? format(deadline, "PPP") : "Pick a date"}
+                    {deadline ? format(deadline, "PPP") : t("tasks.pickDate")}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0">
@@ -157,7 +164,7 @@ export function QuickTask() {
 
           <div className="flex justify-end gap-2 pt-1">
             <Button type="submit" disabled={isLoading} className="w-full sm:w-auto">
-              {isLoading ? "Creating..." : "Create Task"}
+              {isLoading ? t("tasks.creating") : t("tasks.createTask")}
             </Button>
           </div>
         </form>

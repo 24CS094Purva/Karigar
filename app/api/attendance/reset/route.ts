@@ -25,16 +25,17 @@ export async function DELETE(request: NextRequest) {
     }
 
     const url = new URL(request.url)
-    const date = url.searchParams.get("date")
-    
-    const deletedCount = await mongoStore.resetDailyAttendance(user.id, date || undefined)
+    const dateParam = url.searchParams.get("date")
+    const validDate = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : undefined
+
+    const deletedCount = await mongoStore.clearAttendanceByDate(user.id, validDate)
 
     const response = NextResponse.json<ApiResponse>({
       success: true,
-      data: { 
+      data: {
         deletedCount,
-        date: date || new Date().toISOString().split('T')[0],
-        message: `Reset attendance for ${deletedCount} records`
+        date: validDate || new Date().toISOString().split("T")[0],
+        message: `Reset attendance for ${deletedCount} records`,
       },
     })
 

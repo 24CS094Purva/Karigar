@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { mongoStore } from "@/lib/mongo-store"
+import { mongoStore, getLocalDateString } from "@/lib/mongo-store"
 import type { ApiResponse } from "@/lib/types"
 import { getCurrentUser } from "@/lib/auth"
 import { guardWriteRequest, getClientIp } from "@/lib/api-write-guard"
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json<ApiResponse>({ success: false, error: "Unauthorized" }, { status: 401 })
     }
 
-    const today = new Date().toISOString().split('T')[0]
+    const today = getLocalDateString()
     const addedCount = await mongoStore.resetDailyAttendance(user.id, today)
 
     const response = NextResponse.json<ApiResponse>({
@@ -61,7 +61,7 @@ export async function GET() {
       return NextResponse.json<ApiResponse>({ success: false, error: "Unauthorized" }, { status: 401 })
     }
 
-    const today = new Date().toISOString().split('T')[0]
+    const today = getLocalDateString()
     const todayAttendance = await mongoStore.getAttendanceByDate(today, user.id)
 
     return NextResponse.json<ApiResponse>({

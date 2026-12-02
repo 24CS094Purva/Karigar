@@ -1,14 +1,22 @@
 import { NextRequest, NextResponse } from "next/server"
 import { mongoStore } from "@/lib/mongo-store"
+import { connectToDatabase } from "@/lib/mongodb"
 import { getCurrentUser } from "@/lib/auth"
 import { guardWriteRequest, getClientIp } from "@/lib/api-write-guard"
+import {
+  EmployeeModel,
+  AttendanceModel,
+  CreditModel,
+  TaskModel,
+  HistoryModel,
+} from "@/lib/mongodb-models"
 
 export async function POST(request: NextRequest) {
   try {
     const ip = getClientIp(request)
     const guard = await guardWriteRequest(request, {
       rateLimitKey: `db-setup:${ip}`,
-      maxRequests: 10,
+      maxRequests: 20,
       windowMs: 60 * 1000,
       requireCsrf: true,
       parseJsonBody: false,
@@ -18,30 +26,36 @@ export async function POST(request: NextRequest) {
       return guard.response
     }
 
-    // Check authentication - only admins can access database setup endpoints
     const user = await getCurrentUser()
-    if (!user || user.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Forbidden - Admin access required' },
-        { status: 403 }
-      )
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
     }
 
-    // Initialize database with sample data if needed
-    await mongoStore.initializeDatabase()
-    
+    await connectToDatabase()
     const settings = await mongoStore.getSettings(user.id)
-    const stats = await mongoStore.getStats(user.id)
+
+    const [employees, attendance, credits, tasks, history] = await Promise.all([
+      EmployeeModel.countDocuments({ ownerId: user.id }),
+      AttendanceModel.countDocuments({ ownerId: user.id }),
+      CreditModel.countDocuments({ ownerId: user.id }),
+      TaskModel.countDocuments({ ownerId: user.id }),
+      HistoryModel.countDocuments({ ownerId: user.id }),
+    ])
 
     const response = NextResponse.json({
       success: true,
       data: {
-        message: "MongoDB initialized successfully and connected",
+        message: "MongoDB connection verified and workspace settings synced",
         status: "connected",
-        database: "karigar",
-        initialized: true,
+        database: "MongoDB Atlas",
         settings,
-        stats,
+        stats: {
+          employees,
+          attendance,
+          credits,
+          tasks,
+          history,
+        },
       },
     })
 
@@ -55,7 +69,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        error: `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
       },
       { status: 500 },
     )

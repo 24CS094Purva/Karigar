@@ -71,7 +71,7 @@ const TaskSchema = new Schema<ITask>(
     ownerId: { type: String, index: true },
     employeeId: { type: String, required: true, index: true },
     title: { type: String, required: true },
-    description: { type: String, required: true },
+    description: { type: String, default: '' },
     deadline: { type: String, required: true },
     priority: { type: String, enum: ['high', 'medium', 'low'], default: 'medium' },
     isCompleted: { type: Boolean, default: false },

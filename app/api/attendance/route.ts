@@ -13,7 +13,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json<ApiResponse>({ success: false, error: "Unauthorized" }, { status: 401 })
     }
 
-    const pagination = parsePaginationParams(new URL(request.url).searchParams)
+    const searchParams = new URL(request.url).searchParams
+    const dateParam = searchParams.get("date")
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      const attendance = await mongoStore.getAttendanceByDate(dateParam, user.id)
+      return NextResponse.json<ApiResponse>({
+        success: true,
+        data: attendance,
+      })
+    }
+
+    const pagination = parsePaginationParams(searchParams)
     if (pagination.enabled) {
       const result = await mongoStore.getAttendancePage(user.id, {
         page: pagination.page,

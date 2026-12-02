@@ -1,18 +1,22 @@
 import { NextResponse } from "next/server"
-import { mongoStore } from "@/lib/mongo-store"
+import { connectToDatabase } from "@/lib/mongodb"
 import { getCurrentUser } from "@/lib/auth"
+import {
+  EmployeeModel,
+  AttendanceModel,
+  CreditModel,
+  TaskModel,
+  HistoryModel,
+} from "@/lib/mongodb-models"
 import mongoose from "mongoose"
 
 export async function GET() {
   try {
-    // Check authentication - only admins can access database details
     const user = await getCurrentUser()
-    if (!user || user.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Forbidden - Admin access required' },
-        { status: 403 }
-      )
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
     }
+
     const readyStates: Record<number, string> = {
       0: "disconnected",
       1: "connected",
@@ -20,47 +24,53 @@ export async function GET() {
       3: "disconnecting",
     }
 
-    // Check connection status safely
-    const isConnected = mongoose.connection.readyState === 1
-    
-    if (!isConnected) {
-      // Try to connect
-      try {
-        await mongoStore.getStats(user.id)
-      } catch {
-        // Connection attempt failed, return disconnected status
-        return NextResponse.json({
-          success: true,
-          data: {
-            database: "MongoDB",
-            readyState: "disconnected",
-            status: "disconnected",
-            collections: [],
-            stats: {
-              employees: 0,
-              attendance: 0,
-              credits: 0,
-              tasks: 0,
-            },
+    try {
+      await connectToDatabase()
+    } catch {
+      return NextResponse.json({
+        success: true,
+        data: {
+          database: "MongoDB",
+          readyState: "disconnected",
+          status: "disconnected",
+          stats: {
+            employees: 0,
+            attendance: 0,
+            credits: 0,
+            tasks: 0,
+            history: 0,
           },
-        })
-      }
+        },
+      })
     }
 
-    const stats = await mongoStore.getStats(user.id)
+    const [employees, attendance, credits, tasks, history] = await Promise.all([
+      EmployeeModel.countDocuments({ ownerId: user.id }),
+      AttendanceModel.countDocuments({ ownerId: user.id }),
+      CreditModel.countDocuments({ ownerId: user.id }),
+      TaskModel.countDocuments({ ownerId: user.id }),
+      HistoryModel.countDocuments({ ownerId: user.id }),
+    ])
+
     const db = mongoose.connection.db
-    const collections = db ? (await db.listCollections().toArray()).map((c) => c.name) : []
+    const isAdmin = user.role === "admin"
+    const collections = isAdmin && db ? (await db.listCollections().toArray()).map((c) => c.name) : undefined
 
     return NextResponse.json({
       success: true,
       data: {
-        database: "MongoDB",
-        dbName: mongoose.connection.name || "unknown",
-        host: mongoose.connection.host || "unknown",
+        database: "MongoDB Atlas",
+        dbName: isAdmin ? mongoose.connection.name || "unknown" : "karigar-workspace",
         readyState: readyStates[mongoose.connection.readyState] || "unknown",
+        status: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
         collections,
-        status: "connected",
-        stats,
+        stats: {
+          employees,
+          attendance,
+          credits,
+          tasks,
+          history,
+        },
       },
     })
   } catch (error) {

@@ -7,7 +7,7 @@ export default function DatabaseSetupPage() {
   const router = useRouter()
 
   const handleSetupComplete = () => {
-    router.push("/")
+    router.push("/dashboard")
   }
 
   return (

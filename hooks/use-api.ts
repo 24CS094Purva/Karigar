@@ -1,6 +1,7 @@
 "use client"
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
+import { format } from "date-fns"
 import type { Employee, Attendance, Credit, Task, Settings, ApiResponse } from "@/lib/types"
 
 const API_BASE = "/api"
@@ -8,7 +9,6 @@ const API_BASE = "/api"
 
 // Generic API function
 async function apiCall<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const method = options?.method?.toUpperCase() || 'GET'
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...options?.headers,
@@ -55,6 +55,7 @@ export function useCreateEmployee() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["employees"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -70,6 +71,8 @@ export function useUpdateEmployee() {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["employees"] })
       queryClient.invalidateQueries({ queryKey: ["employee", variables.id] })
+      queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -84,6 +87,7 @@ export function useDeleteEmployee() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["employees"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -97,6 +101,15 @@ export function useAttendance(employeeId: string) {
   })
 }
 
+export function useTodayAttendance(date?: string) {
+  const targetDate = date || format(new Date(), "yyyy-MM-dd")
+  return useQuery({
+    queryKey: ["attendance", "by-date", targetDate],
+    queryFn: () => apiCall<Attendance[]>(`/attendance?date=${targetDate}`),
+    enabled: !!targetDate,
+  })
+}
+
 export function useCreateAttendance() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -106,8 +119,11 @@ export function useCreateAttendance() {
         body: JSON.stringify(attendance),
       }),
     onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance"] })
       queryClient.invalidateQueries({ queryKey: ["attendance", variables.employeeId] })
+      queryClient.invalidateQueries({ queryKey: ["attendance-all"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -123,8 +139,11 @@ export function useUpdateAttendance() {
       })
     },
     onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance"] })
       queryClient.invalidateQueries({ queryKey: ["attendance", variables.employeeId] })
+      queryClient.invalidateQueries({ queryKey: ["attendance-all"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -137,8 +156,11 @@ export function useDeleteAttendance() {
         method: "DELETE",
       }),
     onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["attendance"] })
       queryClient.invalidateQueries({ queryKey: ["attendance", variables.employeeId] })
+      queryClient.invalidateQueries({ queryKey: ["attendance-all"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -152,7 +174,9 @@ export function useResetAttendance() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["attendance"] })
+      queryClient.invalidateQueries({ queryKey: ["attendance-all"] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -173,11 +197,12 @@ export function useCreateCredit() {
         method: "POST",
         body: JSON.stringify(credit),
       }),
-    onSuccess: (data, variables) => {
+    onSuccess: (_data, variables) => {
       // Invalidate all credit-related queries
       queryClient.invalidateQueries({ queryKey: ["credits"] })
       queryClient.invalidateQueries({ queryKey: ["credits", variables.employeeId] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
       // Also invalidate employee-specific queries to update employee details view
       queryClient.invalidateQueries({ queryKey: ["employee", variables.employeeId] })
     },
@@ -194,10 +219,11 @@ export function useUpdateCredit() {
         body: JSON.stringify(updates),
       })
     },
-    onSuccess: (data, variables) => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["credits"] })
       queryClient.invalidateQueries({ queryKey: ["credits", variables.employeeId] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
       queryClient.invalidateQueries({ queryKey: ["employee", variables.employeeId] })
     },
   })
@@ -214,6 +240,7 @@ export function useDeleteCredit() {
       queryClient.invalidateQueries({ queryKey: ["credits"] })
       queryClient.invalidateQueries({ queryKey: ["credits", variables.employeeId] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
       queryClient.invalidateQueries({ queryKey: ["employee", variables.employeeId] })
     },
   })
@@ -242,11 +269,12 @@ export function useCreateTask() {
         method: "POST",
         body: JSON.stringify(task),
       }),
-    onSuccess: (data, variables) => {
+    onSuccess: (_data, variables) => {
       // Invalidate all task-related queries
       queryClient.invalidateQueries({ queryKey: ["tasks"] })
       queryClient.invalidateQueries({ queryKey: ["tasks", variables.employeeId] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
       // Also invalidate employee-specific queries to update employee details view
       queryClient.invalidateQueries({ queryKey: ["employee", variables.employeeId] })
     },
@@ -268,6 +296,7 @@ export function useUpdateTask() {
         queryClient.invalidateQueries({ queryKey: ["employee", data.employeeId] })
       }
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
     },
   })
 }
@@ -283,6 +312,7 @@ export function useDeleteTask() {
       queryClient.invalidateQueries({ queryKey: ["tasks"] })
       queryClient.invalidateQueries({ queryKey: ["tasks", variables.employeeId] })
       queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: ["history"] })
       queryClient.invalidateQueries({ queryKey: ["employee", variables.employeeId] })
     },
   })
@@ -311,16 +341,19 @@ export function useUpdateSettings() {
 }
 
 // Stats hooks
-export function useStats() {
+export function useStats(date?: string) {
+  const targetDate = date || format(new Date(), "yyyy-MM-dd")
   return useQuery({
-    queryKey: ["stats"],
+    queryKey: ["stats", targetDate],
     queryFn: () =>
       apiCall<{
         totalEmployees: number
         attendanceToday: number
+        markedToday?: number
+        attendanceBreakdown?: Record<Attendance["status"], number>
         pendingTasks: number
         outstandingCredits: number
-      }>("/stats"),
+      }>(`/stats?date=${targetDate}`),
     refetchInterval: 60000, // Refetch every 60 seconds (reduced from 30)
     refetchOnWindowFocus: false, // Don't refetch when window gains focus
   })

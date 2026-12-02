@@ -7,9 +7,9 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Calendar, CreditCard, CheckSquare, DollarSign, Phone, Mail, CalendarDays } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
-import { useAttendance, useCredits, useEmployeeTasks } from "@/hooks/use-api"
+import { useAttendance, useCredits, useEmployeeTasks, useSettings } from "@/hooks/use-api"
 import type { Employee } from "@/lib/types"
-import { format } from "date-fns"
+import { format, isValid, parseISO, startOfDay, subDays } from "date-fns"
 
 interface EmployeeDetailsProps {
   employee: Employee
@@ -24,28 +24,37 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
   // Set current month and date on client-side only to avoid hydration issues
   useEffect(() => {
     const now = new Date()
-    setCurrentMonth(now.toISOString().slice(0, 7))
+    setCurrentMonth(format(now, "yyyy-MM"))
     setCurrentDate(now)
   }, [])
 
   const { data: attendance = [] } = useAttendance(employee.id)
   const { data: credits = [] } = useCredits(employee.id)
   const { data: tasks = [] } = useEmployeeTasks(employee.id)
+  const { data: settings } = useSettings()
 
   const getSalaryBreakdown = () => {
     const baseSalary = employee.salary
     let finalSalary = baseSalary
     const deductions = []
 
-    // Calculate leave deductions
+    // Calculate leave deductions using configured settings
     const monthlyAttendance = attendance.filter((a) => a.date.startsWith(currentMonth))
     const leaveCount = monthlyAttendance.filter((a) => ["absent", "half-day", "sick-leave"].includes(a.status)).length
 
     if (leaveCount > 0) {
-      const leaveDeduction = (baseSalary * 10 * leaveCount) / 100 // 10% per leave day
+      const deductionType = settings?.leaveDeduction?.type || "percentage"
+      const deductionValue = settings?.leaveDeduction?.value ?? 10
+      const leaveDeduction =
+        deductionType === "percentage"
+          ? (baseSalary * deductionValue * leaveCount) / 100
+          : deductionValue * leaveCount
       deductions.push({
-        type: "Leave Deduction",
-        description: `${leaveCount} leave days × 10%`,
+        type: t("employee.leaveDeduction"),
+        description:
+          deductionType === "percentage"
+            ? `${leaveCount} × ${deductionValue}%`
+            : `${leaveCount} × ₹${deductionValue.toLocaleString()}`,
         amount: leaveDeduction,
       })
       finalSalary -= leaveDeduction
@@ -56,8 +65,8 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
     if (unpaidCredits.length > 0) {
       const creditDeduction = unpaidCredits.reduce((sum, c) => sum + c.amount, 0)
       deductions.push({
-        type: "Unpaid Credits",
-        description: `${unpaidCredits.length} unpaid credits`,
+        type: t("employee.unpaidCredits"),
+        description: `${unpaidCredits.length} ${t("employee.unpaidCredits")}`,
         amount: creditDeduction,
       })
       finalSalary -= creditDeduction
@@ -75,19 +84,14 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
   const completedTasks = tasks.filter((t) => t.isCompleted)
   const pendingTasks = tasks.filter((t) => !t.isCompleted)
 
-  console.log("Employee Details Debug:", {
-    employeeId: employee.id,
-    creditsCount: credits.length,
-    tasksCount: tasks.length,
-    attendanceCount: attendance.length,
-  })
-
   // Get recent attendance (last 30 days) - only if currentDate is available
-  const recentAttendance = currentDate 
+  const recentAttendance = currentDate
     ? (() => {
-        const thirtyDaysAgo = new Date(currentDate)
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30)
-        return attendance.filter((a) => new Date(a.date) >= thirtyDaysAgo)
+        const thirtyDaysAgo = startOfDay(subDays(currentDate, 30))
+        return attendance.filter((a) => {
+          const parsed = parseISO(a.date)
+          return isValid(parsed) && startOfDay(parsed) >= thirtyDaysAgo
+        })
       })()
     : []
 
@@ -101,7 +105,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
 
   // Don't render until currentDate is available
   if (!currentDate || !currentMonth) {
-    return <div className="p-6 text-center">Loading employee details...</div>
+    return <div className="p-6 text-center">{t("common.loading")}</div>
   }
 
   return (
@@ -130,14 +134,14 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
                 </Badge>
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <CalendarDays className="h-4 w-4" />
-                  <span>Joined {format(new Date(employee.joiningDate), "MMM dd, yyyy")}</span>
+                  <span>{t("employee.joined")} {format(new Date(employee.joiningDate), "MMM dd, yyyy")}</span>
                 </div>
               </div>
               <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">Salary Breakdown</p>
+                <p className="text-sm text-muted-foreground">{t("employee.salaryBreakdown")}</p>
                 <div className="space-y-3 p-4 bg-muted/50 rounded-lg">
                   <div className="flex justify-between items-center">
-                    <span className="text-sm">Base Salary</span>
+                    <span className="text-sm">{t("employee.baseSalary")}</span>
                     <span className="font-semibold">₹{salaryBreakdown.baseSalary.toLocaleString()}</span>
                   </div>
 
@@ -152,7 +156,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
                   ))}
 
                   <div className="border-t pt-2 flex justify-between items-center">
-                    <span className="font-semibold">Net Salary</span>
+                    <span className="font-semibold">{t("employee.netSalary")}</span>
                     <span className="text-xl font-bold text-green-600">
                       ₹{salaryBreakdown.finalSalary.toLocaleString()}
                     </span>
@@ -194,16 +198,16 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
       <Tabs defaultValue="overview" className="w-full">
         <TabsList className="grid w-full grid-cols-4 h-10 sm:h-12 text-xs sm:text-sm">
           <TabsTrigger value="overview" className="px-2">
-            Overview
+            {t("employee.overview")}
           </TabsTrigger>
           <TabsTrigger value="attendance" className="px-2">
-            Attendance
+            {t("employee.attendance")}
           </TabsTrigger>
           <TabsTrigger value="credits" className="px-2">
-            Credits
+            {t("employee.credits")}
           </TabsTrigger>
           <TabsTrigger value="tasks" className="px-2">
-            Tasks
+            {t("employee.tasks")}
           </TabsTrigger>
         </TabsList>
 
@@ -211,18 +215,18 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-sm font-medium">Present Days</CardTitle>
+                <CardTitle className="text-sm font-medium">{t("employee.presentDays")}</CardTitle>
                 <Calendar className="h-5 w-5 text-green-600" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl sm:text-3xl font-bold text-green-600">{attendanceStats.present}</div>
-                <p className="text-xs text-muted-foreground mt-1">Last 30 days</p>
+                <p className="text-xs text-muted-foreground mt-1">{t("employee.last30Days")}</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-sm font-medium">Unpaid Credits</CardTitle>
+                <CardTitle className="text-sm font-medium">{t("employee.unpaidCredits")}</CardTitle>
                 <CreditCard className="h-5 w-5 text-red-600" />
               </CardHeader>
               <CardContent>
@@ -235,25 +239,25 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-sm font-medium">Pending Tasks</CardTitle>
+                <CardTitle className="text-sm font-medium">{t("employee.pendingTasksTitle")}</CardTitle>
                 <CheckSquare className="h-5 w-5 text-orange-600" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl sm:text-3xl font-bold text-orange-600">{pendingTasks.length}</div>
-                <p className="text-xs text-muted-foreground mt-1">{completedTasks.length} completed</p>
+                <p className="text-xs text-muted-foreground mt-1">{completedTasks.length} {t("tasks.completed")}</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-                <CardTitle className="text-sm font-medium">Net Salary</CardTitle>
+                <CardTitle className="text-sm font-medium">{t("employee.netSalary")}</CardTitle>
                 <DollarSign className="h-5 w-5 text-blue-600" />
               </CardHeader>
               <CardContent>
                 <div className="text-2xl sm:text-3xl font-bold text-blue-600">
                   ₹{salaryBreakdown.finalSalary.toLocaleString()}
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">After deductions</p>
+                <p className="text-xs text-muted-foreground mt-1">{t("employee.afterDeductions")}</p>
               </CardContent>
             </Card>
           </div>
@@ -262,7 +266,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
         <TabsContent value="attendance" className="space-y-6 mt-6">
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg sm:text-xl">Attendance Summary (Last 30 Days)</CardTitle>
+              <CardTitle className="text-lg sm:text-xl">{t("employee.attendanceSummary30")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-6">
@@ -296,7 +300,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
             <Card>
               <CardHeader>
                 <CardTitle className="text-lg sm:text-xl text-red-600">
-                  Pending Credits ({unpaidCredits.length})
+                  {t("employee.pendingCredits")} ({unpaidCredits.length})
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -318,7 +322,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
                           )}
                         </div>
                       </div>
-                      <Badge variant="destructive">Unpaid</Badge>
+                      <Badge variant="destructive">{t("credits.unpaid")}</Badge>
                     </div>
                   ))}
                 </div>
@@ -328,14 +332,14 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg sm:text-xl">All Credit History ({credits.length})</CardTitle>
+              <CardTitle className="text-lg sm:text-xl">{t("employee.allCreditHistory")} ({credits.length})</CardTitle>
             </CardHeader>
             <CardContent>
               {credits.length === 0 ? (
                 <div className="text-center py-12">
                   <CreditCard className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                  <p className="text-lg text-muted-foreground">No credit records found.</p>
-                  <p className="text-sm text-muted-foreground mt-2">Credits will appear here once added.</p>
+                  <p className="text-lg text-muted-foreground">{t("employee.noCreditsFound")}</p>
+                  <p className="text-sm text-muted-foreground mt-2">{t("employee.creditsWillAppear")}</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -347,12 +351,12 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
                       <div className="space-y-2">
                         <p className="text-lg sm:text-xl font-semibold">₹{credit.amount.toLocaleString()}</p>
                         <div className="space-y-1 text-sm text-muted-foreground">
-                          <p>Taken: {format(new Date(credit.dateTaken), "MMM dd, yyyy")}</p>
-                          <p>Promise: {format(new Date(credit.promiseReturnDate), "MMM dd, yyyy")}</p>
+                          <p>{t("credits.taken")}: {format(new Date(credit.dateTaken), "MMM dd, yyyy")}</p>
+                          <p>{t("credits.promise")}: {format(new Date(credit.promiseReturnDate), "MMM dd, yyyy")}</p>
                         </div>
                       </div>
                       <Badge variant={credit.isPaid ? "default" : "destructive"} className="self-start sm:self-center">
-                        {credit.isPaid ? "Paid" : "Unpaid"}
+                        {credit.isPaid ? t("credits.paid") : t("credits.unpaid")}
                       </Badge>
                     </div>
                   ))}
@@ -367,7 +371,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
             <Card>
               <CardHeader>
                 <CardTitle className="text-lg sm:text-xl text-orange-600">
-                  Pending Tasks ({pendingTasks.length})
+                  {t("employee.pendingTasksTitle")} ({pendingTasks.length})
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -399,7 +403,7 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
                         >
                           {task.priority}
                         </Badge>
-                        <Badge variant="outline">Pending</Badge>
+                        <Badge variant="outline">{t("tasks.pending")}</Badge>
                       </div>
                     </div>
                   ))}
@@ -410,14 +414,14 @@ export function EmployeeDetails({ employee }: EmployeeDetailsProps) {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-lg sm:text-xl">All Task History ({tasks.length})</CardTitle>
+              <CardTitle className="text-lg sm:text-xl">{t("employee.allTaskHistory")} ({tasks.length})</CardTitle>
             </CardHeader>
             <CardContent>
               {tasks.length === 0 ? (
                 <div className="text-center py-12">
                   <CheckSquare className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-                  <p className="text-lg text-muted-foreground">No tasks assigned.</p>
-                  <p className="text-sm text-muted-foreground mt-2">Tasks will appear here once created.</p>
+                  <p className="text-lg text-muted-foreground">{t("employee.noTasksAssigned")}</p>
+                  <p className="text-sm text-muted-foreground mt-2">{t("employee.tasksWillAppear")}</p>
                 </div>
               ) : (
                 <div className="space-y-4">

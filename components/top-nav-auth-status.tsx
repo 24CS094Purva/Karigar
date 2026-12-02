@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { BrandMark } from "@/components/brand-mark"
+import { useLanguage } from "@/components/language-provider"
 
 type AuthUser = {
   id: string
@@ -14,6 +15,7 @@ type AuthUser = {
 export function TopNavAuthStatus() {
   const pathname = usePathname()
   const router = useRouter()
+  const { t } = useLanguage()
   const [user, setUser] = useState<AuthUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
@@ -89,7 +91,7 @@ export function TopNavAuthStatus() {
     return (
       <div className="sticky top-0 z-40 border-b border-border/60 bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-11 w-full max-w-6xl items-center justify-end px-4 text-xs text-muted-foreground">
-          Checking session...
+          {t("nav.checkingSession")}
         </div>
       </div>
     )
@@ -106,10 +108,10 @@ export function TopNavAuthStatus() {
           <BrandMark size="xs" />
           <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
           <span className="font-medium text-foreground">{user.username}</span>
-          <span>Signed in</span>
+          <span>{t("nav.signedIn")}</span>
         </div>
         <Button type="button" variant="ghost" size="sm" onClick={onLogout} disabled={isLoggingOut}>
-          {isLoggingOut ? "Logging out..." : "Logout"}
+          {isLoggingOut ? t("nav.loggingOut") : t("nav.logout")}
         </Button>
       </div>
     </div>

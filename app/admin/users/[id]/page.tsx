@@ -11,6 +11,7 @@ import { BrandMark } from "@/components/brand-mark"
 interface DetailedUser {
   id: string
   username: string
+  email?: string
   role: "admin" | "user"
   createdAt: string
 }
@@ -21,10 +22,16 @@ interface UserDetailsPayload {
     organizationName?: string
     companyEmail?: string
   } | null
+  totals?: {
+    employees: number
+    attendance: number
+    credits: number
+    tasks: number
+  }
   employees: Array<{ _id: string; name: string; role: string; status?: string }>
-  attendance: Array<{ _id: string; employeeId: string; date: string; status: string }>
-  credits: Array<{ _id: string; employeeId: string; amount: number; isPaid: boolean }>
-  tasks: Array<{ _id: string; title: string; priority: string; isCompleted: boolean }>
+  attendance: Array<{ _id: string; employeeId: string; employeeName?: string; date: string; status: string }>
+  credits: Array<{ _id: string; employeeId: string; employeeName?: string; amount: number; isPaid: boolean }>
+  tasks: Array<{ _id: string; employeeId?: string; employeeName?: string; title: string; priority: string; isCompleted: boolean }>
 }
 
 export default function AdminUserDetailPage() {
@@ -87,67 +94,120 @@ export default function AdminUserDetailPage() {
                   {data.user.username}
                   <Badge variant={data.user.role === "admin" ? "default" : "secondary"}>{data.user.role}</Badge>
                 </CardTitle>
-                <CardDescription>Created: {new Date(data.user.createdAt).toLocaleString()}</CardDescription>
+                <CardDescription>
+                  Created: {new Date(data.user.createdAt).toLocaleString()}
+                  {data.user.email ? ` • ${data.user.email}` : ""}
+                </CardDescription>
               </CardHeader>
               <CardContent className="text-sm text-muted-foreground">
                 Organization: {data.settings?.organizationName || "Not configured"}
               </CardContent>
             </Card>
 
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2">
               <Card className="border-border/60 shadow-sm">
                 <CardHeader>
                   <CardTitle className="text-base">Employees</CardTitle>
-                  <CardDescription>{data.employees.length} recent</CardDescription>
+                  <CardDescription>
+                    {data.totals?.employees ?? data.employees.length} total (showing {Math.min(10, data.employees.length)})
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {data.employees.slice(0, 5).map((entry) => (
-                    <p key={entry._id} className="truncate">
-                      {entry.name} • {entry.role}
-                    </p>
-                  ))}
+                <CardContent className="space-y-2.5 text-sm">
+                  {data.employees.length === 0 ? (
+                    <p className="text-muted-foreground">No employees</p>
+                  ) : (
+                    data.employees.slice(0, 10).map((entry) => (
+                      <div key={entry._id} className="flex items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{entry.name}</p>
+                          <p className="text-xs text-muted-foreground truncate">{entry.role}</p>
+                        </div>
+                        <Badge variant={entry.status === "inactive" ? "secondary" : "outline"} className="shrink-0 capitalize">
+                          {entry.status || "active"}
+                        </Badge>
+                      </div>
+                    ))
+                  )}
                 </CardContent>
               </Card>
 
               <Card className="border-border/60 shadow-sm">
                 <CardHeader>
                   <CardTitle className="text-base">Attendance</CardTitle>
-                  <CardDescription>{data.attendance.length} recent</CardDescription>
+                  <CardDescription>
+                    {data.totals?.attendance ?? data.attendance.length} total (showing latest {Math.min(10, data.attendance.length)})
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {data.attendance.slice(0, 5).map((entry) => (
-                    <p key={entry._id} className="truncate">
-                      {entry.date} • {entry.status}
-                    </p>
-                  ))}
+                <CardContent className="space-y-2.5 text-sm">
+                  {data.attendance.length === 0 ? (
+                    <p className="text-muted-foreground">No attendance records</p>
+                  ) : (
+                    data.attendance.slice(0, 10).map((entry) => (
+                      <div key={entry._id} className="flex items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{entry.employeeName || entry.employeeId}</p>
+                          <p className="text-xs text-muted-foreground">{entry.date}</p>
+                        </div>
+                        <Badge variant={entry.status === "absent" ? "destructive" : "outline"} className="shrink-0 capitalize">
+                          {entry.status}
+                        </Badge>
+                      </div>
+                    ))
+                  )}
                 </CardContent>
               </Card>
 
               <Card className="border-border/60 shadow-sm">
                 <CardHeader>
                   <CardTitle className="text-base">Credits</CardTitle>
-                  <CardDescription>{data.credits.length} recent</CardDescription>
+                  <CardDescription>
+                    {data.totals?.credits ?? data.credits.length} total (showing latest {Math.min(10, data.credits.length)})
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {data.credits.slice(0, 5).map((entry) => (
-                    <p key={entry._id} className="truncate">
-                      {entry.employeeId} • {entry.amount} • {entry.isPaid ? "Paid" : "Pending"}
-                    </p>
-                  ))}
+                <CardContent className="space-y-2.5 text-sm">
+                  {data.credits.length === 0 ? (
+                    <p className="text-muted-foreground">No credit records</p>
+                  ) : (
+                    data.credits.slice(0, 10).map((entry) => (
+                      <div key={entry._id} className="flex items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{entry.employeeName || entry.employeeId}</p>
+                          <p className="text-xs text-muted-foreground">₹{entry.amount.toLocaleString()}</p>
+                        </div>
+                        <Badge variant={entry.isPaid ? "default" : "destructive"} className="shrink-0">
+                          {entry.isPaid ? "Paid" : "Pending"}
+                        </Badge>
+                      </div>
+                    ))
+                  )}
                 </CardContent>
               </Card>
 
               <Card className="border-border/60 shadow-sm">
                 <CardHeader>
                   <CardTitle className="text-base">Tasks</CardTitle>
-                  <CardDescription>{data.tasks.length} recent</CardDescription>
+                  <CardDescription>
+                    {data.totals?.tasks ?? data.tasks.length} total (showing latest {Math.min(10, data.tasks.length)})
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  {data.tasks.slice(0, 5).map((entry) => (
-                    <p key={entry._id} className="truncate">
-                      {entry.title} • {entry.priority} • {entry.isCompleted ? "Done" : "Open"}
-                    </p>
-                  ))}
+                <CardContent className="space-y-2.5 text-sm">
+                  {data.tasks.length === 0 ? (
+                    <p className="text-muted-foreground">No tasks</p>
+                  ) : (
+                    data.tasks.slice(0, 10).map((entry) => (
+                      <div key={entry._id} className="flex items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{entry.title}</p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {entry.employeeName || "Employee"} • {entry.priority}
+                          </p>
+                        </div>
+                        <Badge variant={entry.isCompleted ? "default" : "outline"} className="shrink-0">
+                          {entry.isCompleted ? "Done" : "Open"}
+                        </Badge>
+                      </div>
+                    ))
+                  )}
                 </CardContent>
               </Card>
             </div>

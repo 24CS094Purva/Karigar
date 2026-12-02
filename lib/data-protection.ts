@@ -5,6 +5,16 @@
  */
 
 import { NextRequest } from 'next/server'
+import { connectToDatabase } from './mongodb'
+import {
+  UserModel,
+  EmployeeModel,
+  AttendanceModel,
+  CreditModel,
+  TaskModel,
+  SettingsModel,
+  HistoryModel,
+} from './mongodb-models'
 
 interface UserDataExport {
   user: {
@@ -16,6 +26,9 @@ interface UserDataExport {
   }
   profile?: Record<string, unknown>
   employees?: Record<string, unknown>[]
+  attendance?: Record<string, unknown>[]
+  credits?: Record<string, unknown>[]
+  tasks?: Record<string, unknown>[]
   auditLogs?: Record<string, unknown>[]
   activityLogs?: Record<string, unknown>[]
   exportedAt: string
@@ -66,22 +79,39 @@ export async function prepareUserDataExport(
   username: string
 ): Promise<UserDataExport> {
   try {
-    // Note: In production, fetch actual data from MongoDB
-    // This is a template structure
+    await connectToDatabase()
+
+    const [userDoc, settingsDoc, employees, attendance, credits, tasks, history] = await Promise.all([
+      UserModel.findById(userId).lean(),
+      SettingsModel.findOne({ ownerId: userId }).lean(),
+      EmployeeModel.find({ ownerId: userId }).lean(),
+      AttendanceModel.find({ ownerId: userId }).lean(),
+      CreditModel.find({ ownerId: userId }).lean(),
+      TaskModel.find({ ownerId: userId }).lean(),
+      HistoryModel.find({ ownerId: userId }).sort({ timestamp: -1 }).limit(500).lean(),
+    ])
+
+    const userRecord = (userDoc || {}) as Record<string, unknown>
+    const createdAtValue = userRecord.createdAt instanceof Date
+      ? userRecord.createdAt.toISOString()
+      : new Date().toISOString()
+
     const exportData: UserDataExport = {
       user: {
         id: userId,
-        username: username,
-        email: `${username}@example.com`,
-        createdAt: new Date().toISOString(),
-        lastLogin: new Date().toISOString(),
+        username,
+        email: typeof userRecord.email === 'string' ? userRecord.email : '',
+        createdAt: createdAtValue,
       },
-      profile: {
-        // User profile data would go here
-      },
-      employees: [],
+      profile: settingsDoc
+        ? sanitizeDataForExport(settingsDoc as Record<string, unknown>)
+        : {},
+      employees: employees.map((item) => sanitizeDataForExport(item as Record<string, unknown>)),
+      attendance: attendance.map((item) => sanitizeDataForExport(item as Record<string, unknown>)),
+      credits: credits.map((item) => sanitizeDataForExport(item as Record<string, unknown>)),
+      tasks: tasks.map((item) => sanitizeDataForExport(item as Record<string, unknown>)),
       auditLogs: [],
-      activityLogs: [],
+      activityLogs: history.map((item) => sanitizeDataForExport(item as Record<string, unknown>)),
       exportedAt: new Date().toISOString(),
       exportedBy: userId,
     }
@@ -201,16 +231,32 @@ export function exportToJSON(data: UserDataExport): string {
  * Convert export data to CSV format (simplified)
  */
 export function exportToCSV(data: UserDataExport): string {
-  const headers = ['Field', 'Value']
-  const rows = [headers.join(',')]
+  const escapeCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`
+  const rows: string[] = []
 
-  // Flatten user data for CSV
+  rows.push('Section,Field,Value')
   Object.entries(data.user).forEach(([key, value]) => {
-    rows.push(`"${key}","${value}"`)
+    rows.push(['user', key, value].map(escapeCsv).join(','))
   })
 
+  const appendCollection = (section: string, records?: Record<string, unknown>[]) => {
+    if (!records || records.length === 0) return
+    rows.push('')
+    const keys = Object.keys(records[0])
+    rows.push([section, ...keys].map(escapeCsv).join(','))
+    for (const record of records) {
+      rows.push([section, ...keys.map((k) => record[k])].map(escapeCsv).join(','))
+    }
+  }
+
+  appendCollection('employees', data.employees)
+  appendCollection('attendance', data.attendance)
+  appendCollection('credits', data.credits)
+  appendCollection('tasks', data.tasks)
+  appendCollection('history', data.activityLogs)
+
   rows.push('')
-  rows.push('Exported at:,' + new Date().toISOString())
+  rows.push(`Exported at,${escapeCsv(data.exportedAt)}`)
 
   return rows.join('\n')
 }

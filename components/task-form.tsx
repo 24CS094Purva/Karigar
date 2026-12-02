@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { CalendarIcon } from "lucide-react"
-import { format } from "date-fns"
+import { format, isValid, parseISO } from "date-fns"
 import { cn } from "@/lib/utils"
 import { useLanguage } from "@/components/language-provider"
 import { useEmployees, useCreateTask, useUpdateTask } from "@/hooks/use-api"
@@ -23,12 +23,26 @@ interface TaskFormProps {
   onClose: () => void
 }
 
+function parseDeadline(value?: string): Date | undefined {
+  if (!value) return undefined
+  const parsed = parseISO(value)
+  return isValid(parsed) ? parsed : undefined
+}
+
 export function TaskForm({ task, onClose }: TaskFormProps) {
   const [title, setTitle] = useState(task?.title || "")
   const [description, setDescription] = useState(task?.description || "")
   const [assignedTo, setAssignedTo] = useState(task?.employeeId || "")
   const [priority, setPriority] = useState<"low" | "medium" | "high">(task?.priority || "medium")
-  const [deadline, setDeadline] = useState<Date | undefined>(task?.deadline ? new Date(task.deadline) : undefined)
+  const [deadline, setDeadline] = useState<Date | undefined>(() => parseDeadline(task?.deadline))
+
+  useEffect(() => {
+    setTitle(task?.title || "")
+    setDescription(task?.description || "")
+    setAssignedTo(task?.employeeId || "")
+    setPriority(task?.priority || "medium")
+    setDeadline(parseDeadline(task?.deadline))
+  }, [task])
 
   const { t } = useLanguage()
   const { toast } = useToast()
@@ -52,10 +66,10 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
       const taskData = {
         title: title.trim(),
         description: description.trim(),
-        employeeId: assignedTo, // Fixed: was assignedTo, now employeeId
+        employeeId: assignedTo,
         priority,
-        deadline: deadline.toISOString(),
-        isCompleted: task?.isCompleted || false, // Fixed: was status, now isCompleted
+        deadline: format(deadline, "yyyy-MM-dd"),
+        isCompleted: task?.isCompleted || false,
       }
 
       if (task) {
@@ -77,7 +91,7 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
       console.error("Task creation error:", error)
       toast({
         title: "Error",
-        description: "Failed to save task. Please try again.",
+        description: error instanceof Error ? error.message : "Failed to save task. Please try again.",
         variant: "destructive",
       })
     }
@@ -88,33 +102,33 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor="title">Title *</Label>
+        <Label htmlFor="title">{t("tasks.title")} *</Label>
         <Input
           id="title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Enter task title"
+          placeholder={t("tasks.taskTitle")}
           required
         />
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="description">Description</Label>
+        <Label htmlFor="description">{t("tasks.description")}</Label>
         <Textarea
           id="description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="Enter task description"
+          placeholder={t("tasks.description")}
           rows={3}
         />
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
-          <Label>Assigned To *</Label>
+          <Label>{t("tasks.assignedTo")} *</Label>
           <Select value={assignedTo} onValueChange={setAssignedTo}>
             <SelectTrigger>
-              <SelectValue placeholder="Select employee" />
+              <SelectValue placeholder={t("tasks.selectEmployee")} />
             </SelectTrigger>
             <SelectContent>
               {employees.map((employee) => (
@@ -127,22 +141,22 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
         </div>
 
         <div className="space-y-2">
-          <Label>Priority</Label>
+          <Label>{t("tasks.priority")}</Label>
           <Select value={priority} onValueChange={(value: "low" | "medium" | "high") => setPriority(value)}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="low">Low</SelectItem>
-              <SelectItem value="medium">Medium</SelectItem>
-              <SelectItem value="high">High</SelectItem>
+              <SelectItem value="low">{t("tasks.low")}</SelectItem>
+              <SelectItem value="medium">{t("tasks.medium")}</SelectItem>
+              <SelectItem value="high">{t("tasks.high")}</SelectItem>
             </SelectContent>
           </Select>
         </div>
       </div>
 
       <div className="space-y-2">
-        <Label>Deadline *</Label>
+        <Label>{t("tasks.deadline")} *</Label>
         <Popover>
           <PopoverTrigger asChild>
             <Button
@@ -150,7 +164,7 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
               className={cn("w-full justify-start text-left font-normal", !deadline && "text-muted-foreground")}
             >
               <CalendarIcon className="mr-2 h-4 w-4" />
-              {deadline ? format(deadline, "PPP") : "Pick a date"}
+              {deadline ? format(deadline, "PPP") : t("tasks.pickDate")}
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto p-0">
@@ -164,7 +178,7 @@ export function TaskForm({ task, onClose }: TaskFormProps) {
           {t("common.cancel")}
         </Button>
         <Button type="submit" disabled={isLoading}>
-          {isLoading ? "Saving..." : task ? t("common.update") : t("common.create")}
+          {isLoading ? t("common.saving") : task ? t("common.update") : t("common.create")}
         </Button>
       </div>
     </form>

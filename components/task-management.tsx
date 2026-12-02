@@ -19,10 +19,11 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Plus, Search, Edit, Trash2, CheckCircle, Clock, AlertTriangle, Calendar, User, Filter } from "lucide-react"
-import { format, isAfter, isBefore, addDays, formatDistanceToNowStrict } from "date-fns"
+import { format, isAfter, isBefore, addDays, formatDistanceToNowStrict, parseISO, startOfDay, isValid } from "date-fns"
 import { useTasks, useEmployees, useUpdateTask, useDeleteTask } from "@/hooks/use-api"
 import { TaskForm } from "@/components/task-form"
 import { useToast } from "@/hooks/use-toast"
+import { useLanguage } from "@/components/language-provider"
 import type { Task } from "@/lib/types"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -41,6 +42,7 @@ export function TaskManagement() {
   }, [])
 
   const { toast } = useToast()
+  const { t } = useLanguage()
   const { data: tasks = [], isLoading } = useTasks()
   const { data: employees = [] } = useEmployees()
   const updateTaskMutation = useUpdateTask()
@@ -62,15 +64,22 @@ export function TaskManagement() {
   const pendingTasks = filteredTasks.filter((task) => !task.isCompleted)
   const completedTasks = filteredTasks.filter((task) => task.isCompleted)
   
-  const overdueTasks = currentDate 
-    ? pendingTasks.filter((task) => isBefore(new Date(task.deadline), currentDate))
-    : []
-    
-  const dueSoonTasks = currentDate 
+  const todayStart = startOfDay(currentDate || new Date())
+
+  const overdueTasks = currentDate
     ? pendingTasks.filter((task) => {
-        const deadline = new Date(task.deadline)
-        const threeDaysFromNow = addDays(currentDate, 3)
-        return isAfter(deadline, currentDate) && isBefore(deadline, threeDaysFromNow)
+        const parsed = parseISO(task.deadline)
+        return isValid(parsed) && isBefore(startOfDay(parsed), todayStart)
+      })
+    : []
+
+  const dueSoonTasks = currentDate
+    ? pendingTasks.filter((task) => {
+        const parsed = parseISO(task.deadline)
+        if (!isValid(parsed)) return false
+        const deadlineDay = startOfDay(parsed)
+        const threeDaysFromNow = addDays(todayStart, 3)
+        return !isBefore(deadlineDay, todayStart) && !isAfter(deadlineDay, threeDaysFromNow)
       })
     : []
 
@@ -101,8 +110,11 @@ export function TaskManagement() {
     if (task.isCompleted) {
       return <CheckCircle className="h-4 w-4 text-green-500" />
     }
-    if (currentDate && isBefore(new Date(task.deadline), currentDate)) {
-      return <AlertTriangle className="h-4 w-4 text-red-500" />
+    if (currentDate) {
+      const parsed = parseISO(task.deadline)
+      if (isValid(parsed) && isBefore(startOfDay(parsed), startOfDay(currentDate))) {
+        return <AlertTriangle className="h-4 w-4 text-red-500" />
+      }
     }
     return <Clock className="h-4 w-4 text-yellow-500" />
   }
@@ -110,7 +122,7 @@ export function TaskManagement() {
   const handleToggleComplete = async (task: Task) => {
     try {
       await updateTaskMutation.mutateAsync({
-        ...task,
+        id: task.id,
         isCompleted: !task.isCompleted,
       })
       toast({
@@ -190,31 +202,31 @@ export function TaskManagement() {
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-cyan-50 via-white to-amber-50 p-5 shadow-sm dark:from-cyan-950/30 dark:via-slate-900 dark:to-amber-950/20">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Task Board</p>
-            <h1 className="text-3xl font-bold">Task Management</h1>
-            <p className="text-muted-foreground">Manage and track employee tasks with real-time status updates.</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("tasks.liveBoard")}</p>
+            <h1 className="text-3xl font-bold">{t("tasks.management")}</h1>
+            <p className="text-muted-foreground">{t("tasks.liveSubtitle")}</p>
           </div>
-          <Badge variant="outline" className="w-fit">Open tasks: {pendingTasks.length}</Badge>
+          <Badge variant="outline" className="w-fit">{t("tasks.openTasks")}: {pendingTasks.length}</Badge>
         </div>
       </div>
 
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold">Operations</h2>
-          <p className="text-sm text-muted-foreground">Create, assign, complete, and revisit tasks.</p>
+          <h2 className="text-lg font-semibold">{t("tasks.operations")}</h2>
+          <p className="text-sm text-muted-foreground">{t("tasks.operationsDesc")}</p>
         </div>
         <Dialog open={isTaskFormOpen} onOpenChange={setIsTaskFormOpen}>
           <DialogTrigger asChild>
             <Button onClick={handleAddTask}>
               <Plus className="h-4 w-4 mr-2" />
-              Add Task
+              {t("tasks.add")}
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>{editingTask ? "Edit Task" : "Add New Task"}</DialogTitle>
+              <DialogTitle>{editingTask ? t("tasks.editTask") : t("tasks.addNewTask")}</DialogTitle>
               <DialogDescription>
-                {editingTask ? "Update the task details below." : "Create a new task by filling out the form below."}
+                {editingTask ? t("tasks.editTaskDesc") : t("tasks.addTaskDesc")}
               </DialogDescription>
             </DialogHeader>
             <TaskForm
@@ -232,45 +244,45 @@ export function TaskManagement() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Tasks</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("tasks.totalTasks")}</CardTitle>
             <CheckCircle className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{tasks.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">All records in database</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("tasks.allRecordsDb")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("tasks.pending")}</CardTitle>
             <Clock className="h-4 w-4 text-yellow-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{pendingTasks.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Awaiting completion</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("tasks.awaitingCompletion")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Overdue</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("dashboard.overdue")}</CardTitle>
             <AlertTriangle className="h-4 w-4 text-red-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{overdueTasks.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Need immediate attention</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("tasks.needAttention")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Due Soon</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("tasks.dueSoon")}</CardTitle>
             <Calendar className="h-4 w-4 text-orange-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dueSoonTasks.length}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Upcoming within 3 days</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("tasks.upcoming3Days")}</p>
           </CardContent>
         </Card>
       </div>
@@ -280,7 +292,7 @@ export function TaskManagement() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Filter className="h-5 w-5" />
-            Filters
+            {t("tasks.filters")}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -288,7 +300,7 @@ export function TaskManagement() {
             <div className="relative">
               <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search tasks..."
+                placeholder={t("tasks.searchPlaceholder")}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="pl-8"
@@ -297,10 +309,10 @@ export function TaskManagement() {
 
             <Select value={filterEmployee} onValueChange={setFilterEmployee}>
               <SelectTrigger>
-                <SelectValue placeholder="Filter by employee" />
+                <SelectValue placeholder={t("credits.allEmployees")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Employees</SelectItem>
+                <SelectItem value="all">{t("credits.allEmployees")}</SelectItem>
                 {employees.map((employee) => (
                   <SelectItem key={employee.id} value={employee.id}>
                     {employee.name}
@@ -311,24 +323,24 @@ export function TaskManagement() {
 
             <Select value={filterPriority} onValueChange={setFilterPriority}>
               <SelectTrigger>
-                <SelectValue placeholder="Filter by priority" />
+                <SelectValue placeholder={t("tasks.allPriorities")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Priorities</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="all">{t("tasks.allPriorities")}</SelectItem>
+                <SelectItem value="high">{t("tasks.high")}</SelectItem>
+                <SelectItem value="medium">{t("tasks.medium")}</SelectItem>
+                <SelectItem value="low">{t("tasks.low")}</SelectItem>
               </SelectContent>
             </Select>
 
             <Select value={filterStatus} onValueChange={setFilterStatus}>
               <SelectTrigger>
-                <SelectValue placeholder="Filter by status" />
+                <SelectValue placeholder={t("tasks.allStatus")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="pending">Pending</SelectItem>
-                <SelectItem value="completed">Completed</SelectItem>
+                <SelectItem value="all">{t("tasks.allStatus")}</SelectItem>
+                <SelectItem value="pending">{t("tasks.pending")}</SelectItem>
+                <SelectItem value="completed">{t("tasks.completed")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -338,10 +350,10 @@ export function TaskManagement() {
       {/* Task Lists */}
       <Tabs defaultValue="all" className="space-y-4">
         <TabsList className="w-full overflow-x-auto justify-start">
-          <TabsTrigger value="all">All Tasks ({filteredTasks.length})</TabsTrigger>
-          <TabsTrigger value="pending">Pending ({pendingTasks.length})</TabsTrigger>
-          <TabsTrigger value="overdue">Overdue ({overdueTasks.length})</TabsTrigger>
-          <TabsTrigger value="completed">Completed ({completedTasks.length})</TabsTrigger>
+          <TabsTrigger value="all">{t("tasks.allTasks")} ({filteredTasks.length})</TabsTrigger>
+          <TabsTrigger value="pending">{t("tasks.pending")} ({pendingTasks.length})</TabsTrigger>
+          <TabsTrigger value="overdue">{t("dashboard.overdue")} ({overdueTasks.length})</TabsTrigger>
+          <TabsTrigger value="completed">{t("tasks.completed")} ({completedTasks.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="all">
@@ -421,13 +433,14 @@ function TaskList({
   getPriorityColor,
   getStatusIcon,
 }: TaskListProps) {
+  const { t } = useLanguage()
   if (tasks.length === 0) {
     return (
       <Card>
         <CardContent className="py-8">
           <div className="text-center text-muted-foreground">
             <CheckCircle className="h-12 w-12 mx-auto mb-4 opacity-50" />
-            <p>No tasks found.</p>
+            <p>{t("tasks.noTasksFound")}</p>
           </div>
         </CardContent>
       </Card>
@@ -444,9 +457,9 @@ function TaskList({
                 <div className="flex items-center gap-3 mb-2">
                   {getStatusIcon(task)}
                   <h3 className="font-semibold text-lg">{task.title}</h3>
-                  <Badge variant={getPriorityColor(task.priority)}>{task.priority}</Badge>
+                  <Badge variant={getPriorityColor(task.priority)}>{t(`tasks.${task.priority}`)}</Badge>
                   <Badge variant={task.isCompleted ? "default" : "secondary"}>
-                    {task.isCompleted ? "completed" : "pending"}
+                    {task.isCompleted ? t("tasks.completed") : t("tasks.pending")}
                   </Badge>
                 </div>
 
@@ -468,7 +481,7 @@ function TaskList({
                   </div>
                   <div className="flex items-center gap-2">
                     <Calendar className="h-4 w-4" />
-                    <span>Due: {format(new Date(task.deadline), "MMM dd, yyyy")}</span>
+                    <span>{t("dashboard.due")}: {format(new Date(task.deadline), "MMM dd, yyyy")}</span>
                     <span className="text-xs">({formatDistanceToNowStrict(new Date(task.deadline), { addSuffix: true })})</span>
                   </div>
                 </div>
@@ -482,11 +495,11 @@ function TaskList({
                   className={task.isCompleted ? "bg-green-50 border-green-200" : ""}
                 >
                   <CheckCircle className="h-4 w-4 mr-1" />
-                  {task.isCompleted ? "Reopen" : "Complete"}
+                  {task.isCompleted ? t("tasks.reopen") : t("tasks.complete")}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => onEdit(task)}>
                   <Edit className="h-4 w-4 mr-1" />
-                  Edit
+                  {t("common.edit")}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => onDelete(task)}>
                   <Trash2 className="h-4 w-4 mr-1" />

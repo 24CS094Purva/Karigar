@@ -12,8 +12,20 @@ interface AuditStats {
   injectionAttempts: number
 }
 
+interface SecurityEventItem {
+  _id?: string
+  eventType?: string
+  severity?: string
+  username?: string
+  status?: string
+  timestamp?: string
+  details?: string
+}
+
 export function SecurityDashboard() {
   const [stats, setStats] = useState<AuditStats | null>(null)
+  const [securityEvents, setSecurityEvents] = useState<SecurityEventItem[]>([])
+  const [showEvents, setShowEvents] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,6 +50,18 @@ export function SecurityDashboard() {
       console.error('Error fetching audit stats:', err)
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function fetchSecurityEvents() {
+    try {
+      const response = await fetch('/api/admin/audit-logs?type=security&limit=10')
+      if (!response.ok) return
+      const result = await response.json()
+      setSecurityEvents(Array.isArray(result.data) ? result.data : [])
+      setShowEvents(true)
+    } catch (err) {
+      console.error('Error fetching security events:', err)
     }
   }
 
@@ -82,7 +106,7 @@ export function SecurityDashboard() {
       <CardContent className="pt-6">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm text-gray-600">{title}</p>
+            <p className="text-sm text-muted-foreground">{title}</p>
             <p className={`text-3xl font-bold ${color}`}>{value}</p>
           </div>
           <div className="text-4xl opacity-20">{Icon}</div>
@@ -99,7 +123,7 @@ export function SecurityDashboard() {
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
             {stats.criticalEvents} critical security event(s) detected in audit logs.
-            <button className="ml-2 underline hover:no-underline">Review now</button>
+            <button type="button" onClick={fetchSecurityEvents} className="ml-2 underline hover:no-underline">Review now</button>
           </AlertDescription>
         </Alert>
       )}
@@ -109,7 +133,7 @@ export function SecurityDashboard() {
           <Shield className="h-4 w-4" />
           <AlertDescription>
             {stats.injectionAttempts} potential injection attempt(s) blocked.
-            <button className="ml-2 underline hover:no-underline">View details</button>
+            <button type="button" onClick={fetchSecurityEvents} className="ml-2 underline hover:no-underline">View details</button>
           </AlertDescription>
         </Alert>
       )}
@@ -168,7 +192,7 @@ export function SecurityDashboard() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="text-sm text-gray-600 space-y-2">
+          <div className="text-sm text-muted-foreground space-y-2">
             <p>
               <strong>Logged Events:</strong> User login/logout, employee management, data changes,
               security incidents, and failed access attempts.
@@ -185,8 +209,31 @@ export function SecurityDashboard() {
         </CardContent>
       </Card>
 
+      {showEvents && securityEvents.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Recent Security Events</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {securityEvents.map((ev, idx) => (
+              <div key={ev._id || idx} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-2 last:border-0">
+                <div>
+                  <span className="font-medium">{ev.eventType}</span>
+                  {ev.username ? <span className="text-muted-foreground"> • {ev.username}</span> : null}
+                  {ev.details ? <p className="text-xs text-muted-foreground">{ev.details}</p> : null}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : ""}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Refresh Button */}
       <button
+        type="button"
         onClick={fetchAuditStats}
         className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 transition"
       >

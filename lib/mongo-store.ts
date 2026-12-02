@@ -26,6 +26,13 @@ type PaginatedResult<T> = {
   total: number
 }
 
+export function getLocalDateString(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 /**
  * MongoDB-backed store for persistent, cross-device data storage
  * Replaces both SQLiteStore and InMemoryStore
@@ -313,6 +320,33 @@ class MongoDBStore {
     }
   }
 
+  async clearAttendanceByDate(ownerId: string, date?: string): Promise<number> {
+    await this.ensureConnected()
+
+    const targetDate = date || getLocalDateString()
+    const existingRecords = await AttendanceModel.find({ date: targetDate, ownerId })
+    if (existingRecords.length === 0) {
+      return 0
+    }
+
+    const result = await AttendanceModel.deleteMany({ date: targetDate, ownerId })
+    const deletedCount = result.deletedCount || 0
+
+    if (deletedCount > 0) {
+      await this.addToHistory(
+        'delete',
+        'attendance',
+        'bulk',
+        `Reset ${deletedCount} attendance record(s) for ${targetDate}`,
+        { date: targetDate, count: deletedCount },
+        null,
+        ownerId
+      )
+    }
+
+    return deletedCount
+  }
+
   /**
    * AUTO-RESET: Mark unmarked employees as ABSENT
    * Instead of deleting, this creates "absent" records for employees with no attendance
@@ -320,7 +354,7 @@ class MongoDBStore {
   async resetDailyAttendance(ownerId: string, date?: string): Promise<number> {
     await this.ensureConnected()
 
-    const targetDate = date || new Date().toISOString().split('T')[0]
+    const targetDate = date || getLocalDateString()
 
     try {
       // Get all active employees
@@ -500,14 +534,17 @@ class MongoDBStore {
   // Task Methods
   // ========================
 
-  async createTask(task: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>, ownerId: string): Promise<Task> {
+  async createTask(
+    task: Omit<Task, 'id' | 'createdAt' | 'updatedAt' | 'description'> & { description?: string },
+    ownerId: string
+  ): Promise<Task> {
     await this.ensureConnected()
 
     const newTask = await TaskModel.create({
       ownerId,
       employeeId: task.employeeId,
       title: task.title,
-      description: task.description,
+      description: task.description ?? '',
       deadline: task.deadline,
       priority: task.priority,
       isCompleted: task.isCompleted,
@@ -675,7 +712,7 @@ class MongoDBStore {
     if (!employee) return 0
 
     let finalSalary = employee.salary
-    const currentMonth = new Date().toISOString().slice(0, 7)
+    const currentMonth = getLocalDateString().slice(0, 7)
 
     // Deduct for leaves
     const monthlyAttendance = await AttendanceModel.find({
@@ -718,7 +755,7 @@ class MongoDBStore {
     if (!employee) return null
 
     const baseSalary = employee.salary
-    const currentMonth = new Date().toISOString().slice(0, 7)
+    const currentMonth = getLocalDateString().slice(0, 7)
 
     const monthlyAttendance = await AttendanceModel.find({
       ownerId,
@@ -765,13 +802,25 @@ class MongoDBStore {
   // Statistics Methods
   // ========================
 
-  async getStats(ownerId: string) {
+  async getStats(ownerId: string, date?: string) {
     await this.ensureConnected()
 
     const employees = await EmployeeModel.find({ ownerId })
-    const today = new Date().toISOString().slice(0, 10)
+    const today = date || getLocalDateString()
     const todayAttendance = await AttendanceModel.find({ date: today, ownerId })
-    const presentToday = todayAttendance.filter((a) => a.status === 'present').length
+    const attendanceBreakdown = {
+      present: 0,
+      absent: 0,
+      'half-day': 0,
+      'sick-leave': 0,
+      'paid-leave': 0,
+    }
+    for (const record of todayAttendance) {
+      if (record.status in attendanceBreakdown) {
+        attendanceBreakdown[record.status as keyof typeof attendanceBreakdown] += 1
+      }
+    }
+    const presentToday = attendanceBreakdown.present
     const allTasks = await TaskModel.find({ ownerId })
     const pendingTasks = allTasks.filter((t) => !t.isCompleted).length
     const allCredits = await CreditModel.find({ ownerId })
@@ -780,6 +829,8 @@ class MongoDBStore {
     return {
       totalEmployees: employees.length,
       attendanceToday: presentToday,
+      markedToday: todayAttendance.length,
+      attendanceBreakdown,
       pendingTasks,
       outstandingCredits,
     }
@@ -789,11 +840,35 @@ class MongoDBStore {
   // History/Audit Methods
   // ========================
 
+  private formatHistory(entry: {
+    _id: { toString(): string }
+    ownerId?: string
+    timestamp: Date
+    action: string
+    entity: string
+    entityId: string
+    oldData?: unknown
+    newData?: unknown
+    description: string
+  }) {
+    return {
+      id: entry._id.toString(),
+      ownerId: entry.ownerId,
+      timestamp: entry.timestamp instanceof Date ? entry.timestamp.toISOString() : String(entry.timestamp),
+      action: entry.action,
+      entity: entry.entity,
+      entityId: entry.entityId,
+      oldData: entry.oldData,
+      newData: entry.newData,
+      description: entry.description,
+    }
+  }
+
   async getHistory(ownerId: string, limit = 100) {
     await this.ensureConnected()
 
     const history = await HistoryModel.find({ ownerId }).sort({ timestamp: -1 }).limit(limit)
-    return history.map((h) => h.toObject())
+    return history.map((h) => this.formatHistory(h))
   }
 
   async getHistoryPage(ownerId: string, options: PaginationOptions): Promise<PaginatedResult<Record<string, unknown>>> {
@@ -806,9 +881,65 @@ class MongoDBStore {
     ])
 
     return {
-      data: records.map((item) => item.toObject()),
+      data: records.map((item) => this.formatHistory(item)),
       total,
     }
+  }
+
+  async undoHistoryEntry(historyId: string, ownerId: string): Promise<boolean> {
+    await this.ensureConnected()
+
+    const entry = await HistoryModel.findOne({ _id: historyId, ownerId })
+    if (!entry || entry.oldData == null || entry.description.includes('(UNDONE)')) {
+      return false
+    }
+
+    const oldRecord = entry.oldData as Record<string, unknown>
+    const cleanData = { ...oldRecord }
+    delete cleanData._id
+    delete cleanData.__v
+    delete cleanData.createdAt
+    delete cleanData.updatedAt
+
+    if (entry.entity === 'employee') {
+      if (entry.action === 'delete') {
+        await EmployeeModel.create({ ...cleanData, _id: entry.entityId, ownerId })
+      } else if (entry.action === 'update') {
+        await EmployeeModel.findOneAndUpdate({ _id: entry.entityId, ownerId }, { ...cleanData, ownerId })
+      } else {
+        return false
+      }
+    } else if (entry.entity === 'attendance') {
+      if (entry.action === 'delete' && entry.entityId !== 'bulk') {
+        await AttendanceModel.create({ ...cleanData, _id: entry.entityId, ownerId })
+      } else if (entry.action === 'update') {
+        await AttendanceModel.findOneAndUpdate({ _id: entry.entityId, ownerId }, { ...cleanData, ownerId })
+      } else {
+        return false
+      }
+    } else if (entry.entity === 'credit') {
+      if (entry.action === 'delete') {
+        await CreditModel.create({ ...cleanData, _id: entry.entityId, ownerId })
+      } else if (entry.action === 'update') {
+        await CreditModel.findOneAndUpdate({ _id: entry.entityId, ownerId }, { ...cleanData, ownerId })
+      } else {
+        return false
+      }
+    } else if (entry.entity === 'task') {
+      if (entry.action === 'delete') {
+        await TaskModel.create({ ...cleanData, _id: entry.entityId, ownerId })
+      } else if (entry.action === 'update') {
+        await TaskModel.findOneAndUpdate({ _id: entry.entityId, ownerId }, { ...cleanData, ownerId })
+      } else {
+        return false
+      }
+    } else {
+      return false
+    }
+
+    entry.description = `${entry.description} (UNDONE)`
+    await entry.save()
+    return true
   }
 
   private async addToHistory(
@@ -919,7 +1050,7 @@ class MongoDBStore {
       id: task._id.toString(),
       employeeId: task.employeeId.toString(),
       title: task.title,
-      description: task.description,
+      description: task.description ?? '',
       deadline: task.deadline,
       priority: task.priority,
       isCompleted: task.isCompleted,
@@ -931,9 +1062,10 @@ class MongoDBStore {
   private formatSettings(settings: Settings): Settings {
     return {
       organizationName: settings.organizationName,
+      companyLogoUrl: settings.companyLogoUrl || undefined,
       leaveDeduction: settings.leaveDeduction,
       workingHours: settings.workingHours,
-      weekendDays: settings.weekendDays,
+      weekendDays: (settings.weekendDays || []).map((d) => d.toLowerCase()),
       autoMarkAbsent: settings.autoMarkAbsent,
       emailNotifications: settings.emailNotifications,
       backupFrequency: settings.backupFrequency,

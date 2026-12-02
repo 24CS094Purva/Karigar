@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
+import { connectToDatabase } from "@/lib/mongodb"
 import { getCurrentUser } from "@/lib/auth"
 import { guardWriteRequest, getClientIp } from "@/lib/api-write-guard"
+import mongoose from "mongoose"
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,25 +19,23 @@ export async function POST(request: NextRequest) {
       return guard.response
     }
 
-    // Check authentication - only admins can access backups
     const user = await getCurrentUser()
-    if (!user || user.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Forbidden - Admin access required' },
-        { status: 403 }
-      )
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
     }
 
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
-    
-    // MongoDB Cloud Atlas handles automatic backups
-    // This endpoint confirms backup availability
+    await connectToDatabase()
+    const isConnected = mongoose.connection.readyState === 1
+    const timestamp = new Date().toISOString()
+
     const response = NextResponse.json({
       success: true,
-      data: { 
+      data: {
         timestamp,
-        message: "MongoDB Cloud Atlas handles automatic backups",
-        status: "backup_enabled"
+        message: isConnected
+          ? "MongoDB connection is active. Cloud snapshots are managed by Atlas; you can download a JSON or CSV export anytime."
+          : "MongoDB connection is not active.",
+        status: isConnected ? "backup_enabled" : "disconnected",
       },
     })
 

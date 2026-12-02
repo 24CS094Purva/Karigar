@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { format, subMonths } from "date-fns"
+import { format, isBefore, isValid, parseISO, startOfDay, subMonths } from "date-fns"
 import { useQuery } from "@tanstack/react-query"
 import {
   Area,
@@ -38,7 +38,8 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useCredits, useEmployees, useSettings, useTasks } from "@/hooks/use-api"
 import { useInitializeCsrfToken } from "@/hooks/use-initialize-csrf-token"
-import type { ApiResponse, Attendance } from "@/lib/types"
+import { useLanguage } from "@/components/language-provider"
+import type { ApiResponse, Attendance, Settings } from "@/lib/types"
 
 const ATTENDANCE_COLORS: Record<Attendance["status"], string> = {
   present: "#22c55e",
@@ -48,12 +49,12 @@ const ATTENDANCE_COLORS: Record<Attendance["status"], string> = {
   "paid-leave": "#a855f7",
 }
 
-const ATTENDANCE_LABELS: Record<Attendance["status"], string> = {
-  present: "Present",
-  absent: "Absent",
-  "half-day": "Half Day",
-  "sick-leave": "Sick Leave",
-  "paid-leave": "Paid Leave",
+const ATTENDANCE_LABEL_KEYS: Record<Attendance["status"], string> = {
+  present: "attendance.present",
+  absent: "attendance.absent",
+  "half-day": "attendance.halfDay",
+  "sick-leave": "attendance.sickLeave",
+  "paid-leave": "attendance.paidLeave",
 }
 
 const PRIORITY_COLORS: Record<"high" | "medium" | "low", string> = {
@@ -83,6 +84,41 @@ function getStatusWeight(status: Attendance["status"]) {
   return 0
 }
 
+function getLeaveWeight(status: Attendance["status"]) {
+  if (status === "absent" || status === "sick-leave") return 1
+  if (status === "half-day") return 0.5
+  return 0
+}
+
+function calculateLeaveDeductions(
+  records: Attendance[],
+  salaryMap: Map<string, number>,
+  leaveDeduction?: Settings["leaveDeduction"],
+) {
+  const deductionType = leaveDeduction?.type || "percentage"
+  const deductionValue = leaveDeduction?.value ?? 10
+
+  return records.reduce((sum, row) => {
+    const weight = getLeaveWeight(row.status)
+    if (weight === 0) return sum
+
+    const salary = salaryMap.get(row.employeeId) || 0
+    if (deductionType === "percentage") {
+      return sum + (salary * deductionValue * weight) / 100
+    }
+    return sum + deductionValue * weight
+  }, 0)
+}
+
+function getMonthFromDateString(value?: string): string {
+  if (!value) return ""
+  if (/^\d{4}-\d{2}/.test(value)) {
+    return value.slice(0, 7)
+  }
+  const parsed = parseISO(value)
+  return isValid(parsed) ? format(parsed, "yyyy-MM") : ""
+}
+
 function currency(value: number) {
   return new Intl.NumberFormat("en-IN", {
     maximumFractionDigits: 0,
@@ -101,11 +137,11 @@ async function fetchAllAttendance() {
 }
 
 export function DataAnalytics() {
+  const { t } = useLanguage()
   const monthOptions = useMemo(() => getMonthOptions(), [])
   const [selectedMonth, setSelectedMonth] = useState(monthOptions[0]?.value || format(new Date(), "yyyy-MM"))
   // Initialize CSRF token for API requests
   useInitializeCsrfToken()
-
 
   const { data: employees = [], isLoading: employeesLoading, refetch: refetchEmployees } = useEmployees()
   const { data: credits = [], isLoading: creditsLoading, refetch: refetchCredits } = useCredits()
@@ -123,10 +159,14 @@ export function DataAnalytics() {
   })
 
   const isLoading = employeesLoading || creditsLoading || tasksLoading || attendanceLoading
-  const companyName = settings?.organizationName || "Your Organization"
-  const totalBaseSalary = useMemo(
-    () => employees.reduce((sum, employee) => sum + (employee.salary || 0), 0),
+  const companyName = settings?.organizationName || "Karigar"
+  const activeEmployees = useMemo(
+    () => employees.filter((employee) => employee.status === "active"),
     [employees],
+  )
+  const totalBaseSalary = useMemo(
+    () => activeEmployees.reduce((sum, employee) => sum + (employee.salary || 0), 0),
+    [activeEmployees],
   )
 
   const salaryMap = useMemo(() => {
@@ -145,8 +185,8 @@ export function DataAnalytics() {
 
   const selectedMonthTasks = useMemo(() => {
     return tasks.filter((task) => {
-      const deadlineMonth = task.deadline ? format(new Date(task.deadline), "yyyy-MM") : ""
-      const createdMonth = task.createdAt ? format(new Date(task.createdAt), "yyyy-MM") : ""
+      const deadlineMonth = getMonthFromDateString(task.deadline)
+      const createdMonth = getMonthFromDateString(task.createdAt)
       return deadlineMonth === selectedMonth || createdMonth === selectedMonth
     })
   }, [tasks, selectedMonth])
@@ -161,16 +201,23 @@ export function DataAnalytics() {
     } satisfies Record<Attendance["status"], number>
 
     for (const record of selectedMonthAttendance) {
-      base[record.status] += 1
+      if (record.status in base) {
+        base[record.status] += 1
+      }
     }
 
     return Object.entries(base).map(([status, count]) => ({
       status,
-      label: ATTENDANCE_LABELS[status as Attendance["status"]],
+      label: t(ATTENDANCE_LABEL_KEYS[status as Attendance["status"]]),
       value: count,
       fill: ATTENDANCE_COLORS[status as Attendance["status"]],
     }))
-  }, [selectedMonthAttendance])
+  }, [selectedMonthAttendance, t])
+
+  const nonZeroAttendanceDistribution = useMemo(
+    () => attendanceDistribution.filter((item) => item.value > 0),
+    [attendanceDistribution],
+  )
 
   const attendanceRate = useMemo(() => {
     const scored = selectedMonthAttendance.reduce((sum, row) => sum + getStatusWeight(row.status), 0)
@@ -178,10 +225,14 @@ export function DataAnalytics() {
   }, [selectedMonthAttendance])
 
   const taskSummary = useMemo(() => {
-    const now = new Date()
+    const todayStart = startOfDay(new Date())
     const completed = selectedMonthTasks.filter((task) => task.isCompleted).length
     const pending = selectedMonthTasks.filter((task) => !task.isCompleted).length
-    const overdue = selectedMonthTasks.filter((task) => !task.isCompleted && new Date(task.deadline) < now).length
+    const overdue = selectedMonthTasks.filter((task) => {
+      if (task.isCompleted) return false
+      const parsed = parseISO(task.deadline)
+      return isValid(parsed) && isBefore(startOfDay(parsed), todayStart)
+    }).length
 
     return {
       completed,
@@ -195,46 +246,47 @@ export function DataAnalytics() {
     return credits.filter((credit) => !credit.isPaid).reduce((sum, credit) => sum + credit.amount, 0)
   }, [credits])
 
-  const selectedMonthCreditAmount = useMemo(() => {
-    return selectedMonthCredits.reduce((sum, credit) => sum + credit.amount, 0)
+  const selectedMonthUnpaidCreditAmount = useMemo(() => {
+    return selectedMonthCredits
+      .filter((credit) => !credit.isPaid)
+      .reduce((sum, credit) => sum + credit.amount, 0)
   }, [selectedMonthCredits])
 
-  const selectedMonthLeaveDeduction = useMemo(() => {
-    return selectedMonthAttendance.reduce((sum, row) => {
-      const salary = salaryMap.get(row.employeeId) || 0
-      if (row.status === "absent") return sum + salary / 30
-      if (row.status === "half-day") return sum + salary / 60
-      return sum
-    }, 0)
-  }, [selectedMonthAttendance, salaryMap])
+  const selectedMonthLeaveDeduction = useMemo(
+    () => calculateLeaveDeductions(selectedMonthAttendance, salaryMap, settings?.leaveDeduction),
+    [selectedMonthAttendance, salaryMap, settings?.leaveDeduction],
+  )
 
-  const selectedMonthNetPayroll = Math.max(0, totalBaseSalary - selectedMonthLeaveDeduction - selectedMonthCreditAmount)
+  const selectedMonthNetPayroll = Math.max(
+    0,
+    totalBaseSalary - selectedMonthLeaveDeduction - selectedMonthUnpaidCreditAmount,
+  )
 
   const monthlyTrend = useMemo(() => {
     return [...monthOptions]
       .reverse()
       .map((month) => {
         const monthAttendance = attendance.filter((row) => row.date.startsWith(month.value))
-        const monthCredits = credits.filter((credit) => credit.dateTaken.startsWith(month.value))
+        const monthUnpaidCredits = credits.filter(
+          (credit) => credit.dateTaken.startsWith(month.value) && !credit.isPaid,
+        )
 
-        const leaveDeduction = monthAttendance.reduce((sum, row) => {
-          const salary = salaryMap.get(row.employeeId) || 0
-          if (row.status === "absent") return sum + salary / 30
-          if (row.status === "half-day") return sum + salary / 60
-          return sum
-        }, 0)
-
-        const creditAmount = monthCredits.reduce((sum, credit) => sum + credit.amount, 0)
-        const deductions = leaveDeduction + creditAmount
+        const leaveDeduction = calculateLeaveDeductions(
+          monthAttendance,
+          salaryMap,
+          settings?.leaveDeduction,
+        )
+        const creditAmount = monthUnpaidCredits.reduce((sum, credit) => sum + credit.amount, 0)
+        const deductions = Math.round(leaveDeduction + creditAmount)
 
         return {
-          month: format(new Date(`${month.value}-01`), "MMM yy"),
+          month: format(parseISO(`${month.value}-01`), "MMM yy"),
           payroll: totalBaseSalary,
           deductions,
           net: Math.max(0, totalBaseSalary - deductions),
         }
       })
-  }, [monthOptions, attendance, credits, salaryMap, totalBaseSalary])
+  }, [monthOptions, attendance, credits, salaryMap, totalBaseSalary, settings?.leaveDeduction])
 
   const taskByPriority = useMemo(() => {
     return (["high", "medium", "low"] as const).map((priority) => {
@@ -243,15 +295,16 @@ export function DataAnalytics() {
       const pending = bucket.length - done
 
       return {
-        priority: priority.charAt(0).toUpperCase() + priority.slice(1),
+        priority: t(`tasks.${priority}`),
         completed: done,
         pending,
         fill: PRIORITY_COLORS[priority],
       }
     })
-  }, [selectedMonthTasks])
+  }, [selectedMonthTasks, t])
 
   const employeeInsights = useMemo(() => {
+    const todayStart = startOfDay(new Date())
     return employees
       .map((employee) => {
         const personAttendance = selectedMonthAttendance.filter((row) => row.employeeId === employee.id)
@@ -261,9 +314,11 @@ export function DataAnalytics() {
         const attendanceScore = personAttendance.reduce((sum, row) => sum + getStatusWeight(row.status), 0)
         const attendancePct = percentage(attendanceScore, personAttendance.length)
         const pendingTasks = personTasks.filter((task) => !task.isCompleted).length
-        const overdueTasks = personTasks.filter(
-          (task) => !task.isCompleted && new Date(task.deadline) < new Date(),
-        ).length
+        const overdueTasks = personTasks.filter((task) => {
+          if (task.isCompleted) return false
+          const parsed = parseISO(task.deadline)
+          return isValid(parsed) && isBefore(startOfDay(parsed), todayStart)
+        }).length
         const unpaidCredit = personCredits.reduce((sum, credit) => sum + credit.amount, 0)
 
         return {
@@ -271,13 +326,13 @@ export function DataAnalytics() {
           name: employee.name,
           role: employee.role,
           attendancePct,
+          recordsCount: personAttendance.length,
           pendingTasks,
           overdueTasks,
           unpaidCredit,
         }
       })
       .sort((a, b) => b.unpaidCredit + b.overdueTasks * 1000 - (a.unpaidCredit + a.overdueTasks * 1000))
-      .slice(0, 6)
   }, [employees, selectedMonthAttendance, tasks, credits])
 
   const handleRefresh = async () => {
@@ -289,7 +344,7 @@ export function DataAnalytics() {
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
           <RefreshCw className="mx-auto h-8 w-8 animate-spin text-cyan-400" />
-          <p className="mt-3 text-sm text-muted-foreground">Building analytics from live data...</p>
+          <p className="mt-3 text-sm text-muted-foreground">{t("analytics.loading")}</p>
         </div>
       </div>
     )
@@ -304,13 +359,13 @@ export function DataAnalytics() {
               <Link href="/dashboard">
                 <Button variant="outline" size="sm" className="mt-1 rounded-full">
                   <ArrowLeft className="mr-2 h-4 w-4" />
-                  Dashboard
+                  {t("nav.backToDashboard")}
                 </Button>
               </Link>
               <div>
-                <h1 className="text-2xl font-bold tracking-tight">Operational Analytics</h1>
+                <h1 className="text-2xl font-bold tracking-tight">{t("analytics.title")}</h1>
                 <p className="text-sm text-muted-foreground">
-                  {companyName} • Live payroll, attendance, task and credit intelligence
+                  {companyName} • {t("analytics.subtitle")}
                 </p>
               </div>
             </div>
@@ -318,7 +373,7 @@ export function DataAnalytics() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary" className="rounded-full border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
                 <Activity className="mr-1 h-3.5 w-3.5" />
-                Live every 30s
+                {t("analytics.liveBadge")}
               </Badge>
 
               <Select value={selectedMonth} onValueChange={setSelectedMonth}>
@@ -337,7 +392,7 @@ export function DataAnalytics() {
 
               <Button variant="outline" size="sm" onClick={handleRefresh} className="rounded-full">
                 <RefreshCw className="mr-2 h-4 w-4" />
-                Refresh
+                {t("analytics.refresh")}
               </Button>
             </div>
           </div>
@@ -348,45 +403,45 @@ export function DataAnalytics() {
         <section className="grid grid-cols-1 min-[520px]:grid-cols-2 xl:grid-cols-4 gap-4">
           <Card className="border-white/10 bg-gradient-to-br from-cyan-500/10 to-background">
             <CardHeader className="pb-2">
-              <CardDescription>Total Workforce</CardDescription>
+              <CardDescription>{t("analytics.totalWorkforce")}</CardDescription>
               <CardTitle className="text-3xl">{employees.length}</CardTitle>
             </CardHeader>
             <CardContent className="pt-0 text-xs text-muted-foreground flex items-center gap-2">
               <Users className="h-3.5 w-3.5" />
-              Active workforce in system
+              {activeEmployees.length} {t("analytics.activeWorkforce")}
             </CardContent>
           </Card>
 
           <Card className="border-white/10 bg-gradient-to-br from-emerald-500/10 to-background">
             <CardHeader className="pb-2">
-              <CardDescription>Attendance Score</CardDescription>
+              <CardDescription>{t("analytics.attendanceScore")}</CardDescription>
               <CardTitle className="text-3xl">{attendanceRate}%</CardTitle>
             </CardHeader>
             <CardContent className="pt-0 text-xs text-muted-foreground">
-              {selectedMonthAttendance.length} records in {format(new Date(`${selectedMonth}-01`), "MMMM")}
+              {selectedMonthAttendance.length} {t("analytics.recordsIn")} {format(parseISO(`${selectedMonth}-01`), "MMMM")}
             </CardContent>
           </Card>
 
           <Card className="border-white/10 bg-gradient-to-br from-amber-500/10 to-background">
             <CardHeader className="pb-2">
-              <CardDescription>Task Completion</CardDescription>
+              <CardDescription>{t("analytics.taskCompletion")}</CardDescription>
               <CardTitle className="text-3xl">{taskSummary.completionRate}%</CardTitle>
             </CardHeader>
             <CardContent className="pt-0 text-xs text-muted-foreground flex items-center gap-3">
-              <span>{taskSummary.completed} done</span>
-              <span>{taskSummary.pending} pending</span>
-              <span>{taskSummary.overdue} overdue</span>
+              <span>{taskSummary.completed} {t("analytics.done")}</span>
+              <span>{taskSummary.pending} {t("analytics.pending")}</span>
+              <span>{taskSummary.overdue} {t("analytics.overdue")}</span>
             </CardContent>
           </Card>
 
           <Card className="border-white/10 bg-gradient-to-br from-rose-500/10 to-background">
             <CardHeader className="pb-2">
-              <CardDescription>Net Payroll Estimate</CardDescription>
+              <CardDescription>{t("analytics.netPayrollEstimate")}</CardDescription>
               <CardTitle className="text-3xl">₹{currency(selectedMonthNetPayroll)}</CardTitle>
             </CardHeader>
             <CardContent className="pt-0 text-xs text-muted-foreground flex items-center gap-2">
               <Wallet className="h-3.5 w-3.5" />
-              Outstanding credits: ₹{currency(outstandingCreditAmount)}
+              {t("analytics.outstandingCredits")}: ₹{currency(outstandingCreditAmount)}
             </CardContent>
           </Card>
         </section>
@@ -396,17 +451,17 @@ export function DataAnalytics() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <TrendingUp className="h-5 w-5 text-cyan-300" />
-                Payroll Trend (Last {monthOptions.length} Months)
+                {t("analytics.payrollTrend")} ({t("analytics.last")} {monthOptions.length} {t("analytics.months")})
               </CardTitle>
-              <CardDescription>Base payroll vs deductions vs projected net payout</CardDescription>
+              <CardDescription>{t("analytics.payrollTrendDesc")}</CardDescription>
             </CardHeader>
             <CardContent>
               <ChartContainer
                 className="h-[320px] w-full"
                 config={{
-                  payroll: { label: "Payroll", color: "#22d3ee" },
-                  deductions: { label: "Deductions", color: "#fb7185" },
-                  net: { label: "Net", color: "#4ade80" },
+                  payroll: { label: t("analytics.payroll"), color: "#22d3ee" },
+                  deductions: { label: t("analytics.deductions"), color: "#fb7185" },
+                  net: { label: t("analytics.net"), color: "#4ade80" },
                 }}
               >
                 <AreaChart data={monthlyTrend} margin={{ left: 12, right: 12 }}>
@@ -424,37 +479,43 @@ export function DataAnalytics() {
 
           <Card className="border-white/10 bg-gradient-to-b from-emerald-500/5 to-background">
             <CardHeader>
-              <CardTitle>Attendance Mix</CardTitle>
-              <CardDescription>Status distribution for selected month</CardDescription>
+              <CardTitle>{t("analytics.attendanceMix")}</CardTitle>
+              <CardDescription>{t("analytics.attendanceMixDesc")}</CardDescription>
             </CardHeader>
             <CardContent>
-              <ChartContainer
-                className="h-[320px] w-full"
-                config={{
-                  present: { label: "Present", color: ATTENDANCE_COLORS.present },
-                  absent: { label: "Absent", color: ATTENDANCE_COLORS.absent },
-                  halfDay: { label: "Half Day", color: ATTENDANCE_COLORS["half-day"] },
-                  sickLeave: { label: "Sick Leave", color: ATTENDANCE_COLORS["sick-leave"] },
-                  paidLeave: { label: "Paid Leave", color: ATTENDANCE_COLORS["paid-leave"] },
-                }}
-              >
-                <PieChart>
-                  <ChartTooltip content={<ChartTooltipContent nameKey="label" />} />
-                  <Pie
-                    data={attendanceDistribution.filter((item) => item.value > 0)}
-                    dataKey="value"
-                    nameKey="label"
-                    innerRadius={64}
-                    outerRadius={102}
-                    paddingAngle={2}
-                  >
-                    {attendanceDistribution.map((entry) => (
-                      <Cell key={entry.status} fill={entry.fill} />
-                    ))}
-                  </Pie>
-                  <ChartLegend content={<ChartLegendContent nameKey="label" />} />
-                </PieChart>
-              </ChartContainer>
+              {nonZeroAttendanceDistribution.length === 0 ? (
+                <div className="flex h-[320px] items-center justify-center text-sm text-muted-foreground">
+                  {t("analytics.noAttendanceMonth")}
+                </div>
+              ) : (
+                <ChartContainer
+                  className="h-[320px] w-full"
+                  config={{
+                    present: { label: t("attendance.present"), color: ATTENDANCE_COLORS.present },
+                    absent: { label: t("attendance.absent"), color: ATTENDANCE_COLORS.absent },
+                    halfDay: { label: t("attendance.halfDay"), color: ATTENDANCE_COLORS["half-day"] },
+                    sickLeave: { label: t("attendance.sickLeave"), color: ATTENDANCE_COLORS["sick-leave"] },
+                    paidLeave: { label: t("attendance.paidLeave"), color: ATTENDANCE_COLORS["paid-leave"] },
+                  }}
+                >
+                  <PieChart>
+                    <ChartTooltip content={<ChartTooltipContent nameKey="label" />} />
+                    <Pie
+                      data={nonZeroAttendanceDistribution}
+                      dataKey="value"
+                      nameKey="label"
+                      innerRadius={64}
+                      outerRadius={102}
+                      paddingAngle={2}
+                    >
+                      {nonZeroAttendanceDistribution.map((entry) => (
+                        <Cell key={entry.status} fill={entry.fill} />
+                      ))}
+                    </Pie>
+                    <ChartLegend content={<ChartLegendContent nameKey="label" />} />
+                  </PieChart>
+                </ChartContainer>
+              )}
             </CardContent>
           </Card>
         </section>
@@ -462,15 +523,15 @@ export function DataAnalytics() {
         <section className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           <Card className="xl:col-span-2 border-white/10 bg-gradient-to-b from-amber-500/5 to-background">
             <CardHeader>
-              <CardTitle>Task Priority Execution</CardTitle>
-              <CardDescription>Completed vs pending tasks by priority bucket</CardDescription>
+              <CardTitle>{t("analytics.taskPriority")}</CardTitle>
+              <CardDescription>{t("analytics.taskPriorityDesc")}</CardDescription>
             </CardHeader>
             <CardContent>
               <ChartContainer
                 className="h-[300px] w-full"
                 config={{
-                  completed: { label: "Completed", color: "#4ade80" },
-                  pending: { label: "Pending", color: "#f97316" },
+                  completed: { label: t("tasks.completed"), color: "#4ade80" },
+                  pending: { label: t("tasks.pending"), color: "#f97316" },
                 }}
               >
                 <BarChart data={taskByPriority} margin={{ left: 12, right: 12 }}>
@@ -487,24 +548,24 @@ export function DataAnalytics() {
 
           <Card className="border-white/10 bg-gradient-to-b from-rose-500/5 to-background">
             <CardHeader>
-              <CardTitle>Month Breakdown</CardTitle>
-              <CardDescription>Current month financial drivers</CardDescription>
+              <CardTitle>{t("analytics.monthBreakdown")}</CardTitle>
+              <CardDescription>{t("analytics.monthBreakdownDesc")}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
               <div className="flex items-center justify-between rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-3 py-2">
-                <span>Base Payroll</span>
+                <span>{t("analytics.basePayroll")}</span>
                 <strong>₹{currency(totalBaseSalary)}</strong>
               </div>
               <div className="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2">
-                <span>Leave Deductions</span>
+                <span>{t("analytics.leaveDeductions")}</span>
                 <strong>₹{currency(selectedMonthLeaveDeduction)}</strong>
               </div>
               <div className="flex items-center justify-between rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2">
-                <span>Credits Issued</span>
-                <strong>₹{currency(selectedMonthCreditAmount)}</strong>
+                <span>{t("analytics.unpaidCreditsMonth")}</span>
+                <strong>₹{currency(selectedMonthUnpaidCreditAmount)}</strong>
               </div>
               <div className="flex items-center justify-between rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2">
-                <span>Projected Net</span>
+                <span>{t("analytics.projectedNet")}</span>
                 <strong>₹{currency(selectedMonthNetPayroll)}</strong>
               </div>
             </CardContent>
@@ -514,38 +575,46 @@ export function DataAnalytics() {
         <section>
           <Card className="border-white/10 bg-gradient-to-b from-background to-muted/20">
             <CardHeader>
-              <CardTitle>High Attention Employees</CardTitle>
-              <CardDescription>
-                Sorted by financial exposure and overdue delivery risk for the selected period
-              </CardDescription>
+              <CardTitle>{t("analytics.highAttention")}</CardTitle>
+              <CardDescription>{t("analytics.highAttentionDesc")}</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-sm">
-                  <thead>
-                    <tr className="border-b border-border/60 text-muted-foreground">
-                      <th className="py-3 text-left font-medium">Employee</th>
-                      <th className="py-3 text-left font-medium">Role</th>
-                      <th className="py-3 text-right font-medium">Attendance %</th>
-                      <th className="py-3 text-right font-medium">Pending Tasks</th>
-                      <th className="py-3 text-right font-medium">Overdue</th>
-                      <th className="py-3 text-right font-medium">Unpaid Credit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {employeeInsights.map((employee) => (
-                      <tr key={employee.id} className="border-b border-border/40 hover:bg-muted/30">
-                        <td className="py-3 font-medium">{employee.name}</td>
-                        <td className="py-3 text-muted-foreground">{employee.role}</td>
-                        <td className="py-3 text-right">{employee.attendancePct}%</td>
-                        <td className="py-3 text-right">{employee.pendingTasks}</td>
-                        <td className="py-3 text-right text-amber-400">{employee.overdueTasks}</td>
-                        <td className="py-3 text-right text-rose-400">₹{currency(employee.unpaidCredit)}</td>
+              {employeeInsights.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">{t("analytics.noEmployees")}</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[720px] text-sm">
+                    <thead>
+                      <tr className="border-b border-border/60 text-muted-foreground">
+                        <th className="py-3 text-left font-medium">{t("analytics.employee")}</th>
+                        <th className="py-3 text-left font-medium">{t("analytics.role")}</th>
+                        <th className="py-3 text-right font-medium">{t("analytics.attendancePct")}</th>
+                        <th className="py-3 text-right font-medium">{t("analytics.pendingTasks")}</th>
+                        <th className="py-3 text-right font-medium">{t("dashboard.overdue")}</th>
+                        <th className="py-3 text-right font-medium">{t("analytics.unpaidCredit")}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {employeeInsights.map((employee) => (
+                        <tr key={employee.id} className="border-b border-border/40 hover:bg-muted/30">
+                          <td className="py-3 font-medium">{employee.name}</td>
+                          <td className="py-3 text-muted-foreground">{employee.role}</td>
+                          <td className="py-3 text-right">
+                            {employee.recordsCount === 0 ? (
+                              <span className="text-muted-foreground">— (0d)</span>
+                            ) : (
+                              `${employee.attendancePct}% (${employee.recordsCount}d)`
+                            )}
+                          </td>
+                          <td className="py-3 text-right">{employee.pendingTasks}</td>
+                          <td className="py-3 text-right text-amber-400">{employee.overdueTasks}</td>
+                          <td className="py-3 text-right text-rose-400">₹{currency(employee.unpaidCredit)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </CardContent>
           </Card>
         </section>

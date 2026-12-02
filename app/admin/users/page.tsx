@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { BrandMark } from "@/components/brand-mark"
 import { useInitializeCsrfToken } from "@/hooks/use-initialize-csrf-token"
+import { SecurityDashboard } from "@/components/security-dashboard"
 
 interface AdminUserRow {
   id: string
@@ -25,6 +26,7 @@ interface AdminUserRow {
 export default function AdminUsersPage() {
   const router = useRouter()
   const [users, setUsers] = useState<AdminUserRow[]>([])
+  const [healthStatus, setHealthStatus] = useState<string>("checking")
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -60,6 +62,10 @@ export default function AdminUsersPage() {
 
   useEffect(() => {
     fetchUsers()
+    fetch("/api/health", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((res) => setHealthStatus(res?.data?.status || "unknown"))
+      .catch(() => setHealthStatus("disconnected"))
   }, [])
 
   return (
@@ -74,7 +80,10 @@ export default function AdminUsersPage() {
             <h1 className="text-3xl font-semibold">User Workspaces</h1>
             <p className="text-sm text-muted-foreground">Inspect each account and verify isolated data ownership.</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={healthStatus === "healthy" ? "default" : "secondary"} className="capitalize">
+              DB: {healthStatus}
+            </Badge>
             <Button variant="outline" onClick={fetchUsers}>
               Refresh
             </Button>
@@ -126,6 +135,8 @@ export default function AdminUsersPage() {
             ) : null}
           </CardContent>
         </Card>
+
+        <SecurityDashboard />
       </div>
     </main>
   )

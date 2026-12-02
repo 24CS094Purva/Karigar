@@ -65,17 +65,21 @@ export function EmployeeForm({ employee, onClose }: EmployeeFormProps) {
     if (!validateForm()) return
 
     try {
+      const payload = {
+        ...formData,
+        profilePhoto: formData.profilePhoto.trim() || undefined,
+      }
       if (employee) {
         await updateEmployeeMutation.mutateAsync({
           id: employee.id,
-          ...formData,
+          ...payload,
         })
         toast({
           title: "Success",
           description: "Employee updated successfully",
         })
       } else {
-        await createEmployeeMutation.mutateAsync(formData)
+        await createEmployeeMutation.mutateAsync(payload)
         toast({
           title: "Success",
           description: "Employee created successfully",
@@ -158,8 +162,8 @@ export function EmployeeForm({ employee, onClose }: EmployeeFormProps) {
             </Avatar>
             <div className="flex-1 space-y-3 w-full">
               <div>
-                <Label className="text-base font-semibold">Profile Photo</Label>
-                <p className="text-sm text-muted-foreground mt-1">Upload from your computer or paste a URL</p>
+                <Label className="text-base font-semibold">{t("employee.profilePhoto")}</Label>
+                <p className="text-sm text-muted-foreground mt-1">{t("employee.profilePhotoDesc")}</p>
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <Button
@@ -173,7 +177,7 @@ export function EmployeeForm({ employee, onClose }: EmployeeFormProps) {
                     <polyline points="17 8 12 3 7 8"/>
                     <line x1="12" y1="3" x2="12" y2="15"/>
                   </svg>
-                  Upload Image
+                  {t("employee.uploadImage")}
                 </Button>
                 {previewUrl && (
                   <Button
@@ -187,7 +191,7 @@ export function EmployeeForm({ employee, onClose }: EmployeeFormProps) {
                       <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
                       <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
                     </svg>
-                    Remove
+                    {t("employee.remove")}
                   </Button>
                 )}
               </div>
@@ -200,7 +204,7 @@ export function EmployeeForm({ employee, onClose }: EmployeeFormProps) {
                 aria-label="Upload profile photo"
               />
               <div className="space-y-2">
-                <Label htmlFor="profilePhoto" className="text-sm">Or paste image URL</Label>
+                <Label htmlFor="profilePhoto" className="text-sm">{t("employee.orPasteUrl")}</Label>
                 <Input
                   id="profilePhoto"
                   value={formData.profilePhoto.startsWith('data:') ? '' : formData.profilePhoto}

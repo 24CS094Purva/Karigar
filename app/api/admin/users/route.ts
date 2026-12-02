@@ -19,7 +19,7 @@ export async function GET() {
 
     await connectToDatabase()
 
-    const users = await UserModel.find({}, { password: 0 }).sort({ createdAt: -1 }).lean()
+    const users = await UserModel.find({ role: 'user' }, { password: 0 }).sort({ createdAt: -1 }).lean()
 
     const payload = await Promise.all(
       (users as AdminUserListItem[]).map(async (u) => {

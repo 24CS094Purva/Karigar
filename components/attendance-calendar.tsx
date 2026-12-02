@@ -16,7 +16,7 @@ import {
   useResetAttendance 
 } from "@/hooks/use-api"
 import { useToast } from "@/hooks/use-toast"
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, subDays, startOfWeek, isAfter } from "date-fns"
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, subDays, startOfWeek, isAfter, parseISO, isValid } from "date-fns"
 import type { Attendance } from "@/lib/types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { 
@@ -31,11 +31,11 @@ import {
 } from "@/components/ui/alert-dialog"
 
 const attendanceStatusConfig = {
-  present: { label: "Present", color: "bg-green-500", textColor: "text-green-700", bgColor: "bg-green-100" },
-  absent: { label: "Absent", color: "bg-red-500", textColor: "text-red-700", bgColor: "bg-red-100" },
-  "half-day": { label: "Half Day", color: "bg-orange-500", textColor: "text-orange-700", bgColor: "bg-orange-100" },
-  "sick-leave": { label: "Sick Leave", color: "bg-blue-500", textColor: "text-blue-700", bgColor: "bg-blue-100" },
-  "paid-leave": { label: "Paid Leave", color: "bg-purple-500", textColor: "text-purple-700", bgColor: "bg-purple-100" },
+  present: { labelKey: "attendance.present", color: "bg-green-500", textColor: "text-green-700", bgColor: "bg-green-100" },
+  absent: { labelKey: "attendance.absent", color: "bg-red-500", textColor: "text-red-700", bgColor: "bg-red-100" },
+  "half-day": { labelKey: "attendance.halfDay", color: "bg-orange-500", textColor: "text-orange-700", bgColor: "bg-orange-100" },
+  "sick-leave": { labelKey: "attendance.sickLeave", color: "bg-blue-500", textColor: "text-blue-700", bgColor: "bg-blue-100" },
+  "paid-leave": { labelKey: "attendance.paidLeave", color: "bg-purple-500", textColor: "text-purple-700", bgColor: "bg-purple-100" },
 }
 
 type AttendanceStatus = Attendance["status"]
@@ -78,17 +78,22 @@ export function AttendanceCalendar() {
 
   // Get attendance for the current month
   const monthAttendance = useMemo(() => {
-    if (!monthStart || !monthEnd) return new Map()
-    
+    if (!currentDate) return new Map()
+
+    const currentMonthKey = format(currentDate, "yyyy-MM")
     const attendanceMap = new Map<string, Attendance>()
     attendance.forEach((record) => {
-      const recordDate = new Date(record.date)
-      if (recordDate >= monthStart && recordDate <= monthEnd) {
-        attendanceMap.set(format(recordDate, "yyyy-MM-dd"), record)
+      if (record.date.startsWith(currentMonthKey)) {
+        attendanceMap.set(record.date, record)
+        return
+      }
+      const parsed = parseISO(record.date)
+      if (isValid(parsed) && format(parsed, "yyyy-MM") === currentMonthKey) {
+        attendanceMap.set(format(parsed, "yyyy-MM-dd"), record)
       }
     })
     return attendanceMap
-  }, [attendance, monthStart, monthEnd])
+  }, [attendance, currentDate])
 
   const allAttendanceByDate = useMemo(() => {
     const map = new Map<string, Attendance>()
@@ -345,25 +350,25 @@ export function AttendanceCalendar() {
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-slate-50 via-white to-blue-50 p-5 shadow-sm dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Attendance</p>
-            <h2 className="mt-1 text-2xl font-semibold">Track Attendance Day by Day</h2>
-            <p className="text-sm text-muted-foreground">All values below are loaded in real time from your database.</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("attendance.liveTitle")}</p>
+            <h2 className="mt-1 text-2xl font-semibold">{t("attendance.trackDayByDay")}</h2>
+            <p className="text-sm text-muted-foreground">{t("attendance.realtimeSubtitle")}</p>
           </div>
           <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             <div className="rounded-xl border bg-background/80 px-3 py-2">
-              <div className="text-muted-foreground">Days Marked</div>
+              <div className="text-muted-foreground">{t("attendance.daysMarked")}</div>
               <div className="font-semibold">{monthlyTotal}</div>
             </div>
             <div className="rounded-xl border bg-background/80 px-3 py-2">
-              <div className="text-muted-foreground">Present</div>
+              <div className="text-muted-foreground">{t("attendance.present")}</div>
               <div className="font-semibold text-emerald-700">{presentCount}</div>
             </div>
             <div className="rounded-xl border bg-background/80 px-3 py-2">
-              <div className="text-muted-foreground">Absent</div>
+              <div className="text-muted-foreground">{t("attendance.absent")}</div>
               <div className="font-semibold text-rose-700">{absentCount}</div>
             </div>
             <div className="rounded-xl border bg-background/80 px-3 py-2">
-              <div className="text-muted-foreground">Coverage</div>
+              <div className="text-muted-foreground">{t("attendance.coverage")}</div>
               <div className="font-semibold text-blue-700">{monthlyCoverage}%</div>
             </div>
           </div>
@@ -383,7 +388,7 @@ export function AttendanceCalendar() {
             <div className="flex-1 min-w-0">
               <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select an employee" />
+                  <SelectValue placeholder={t("attendance.selectEmployee")} />
                 </SelectTrigger>
                 <SelectContent>
                   {employees.map((employee) => (
@@ -407,7 +412,7 @@ export function AttendanceCalendar() {
               className="flex items-center gap-2 w-full md:w-auto"
             >
               <RotateCcw className="h-4 w-4" />
-              Reset Today Attendance
+              {t("attendance.resetToday")}
             </Button>
           </div>
         </CardContent>
@@ -417,9 +422,9 @@ export function AttendanceCalendar() {
         <Card className="border-dashed border-border/70 bg-muted/20">
           <CardContent className="py-10 text-center">
             <CalendarDays className="mx-auto h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-3 text-lg font-semibold">No Employee Selected</h3>
+            <h3 className="mt-3 text-lg font-semibold">{t("attendance.noEmployeeSelected")}</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Choose an employee to load attendance history and start marking days.
+              {t("attendance.noEmployeeSelectedDesc")}
             </p>
           </CardContent>
         </Card>
@@ -429,45 +434,45 @@ export function AttendanceCalendar() {
         <>
           <Card className="border-border/60 shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base">One-Click Date Presets</CardTitle>
+              <CardTitle className="text-base">{t("attendance.oneClickPresets")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => applyDatePreset("today")}>Today</Button>
-                <Button variant="outline" size="sm" onClick={() => applyDatePreset("yesterday")}>Yesterday</Button>
-                <Button variant="outline" size="sm" onClick={() => applyDatePreset("week-start")}>Week Start</Button>
-                <Button variant="outline" size="sm" onClick={() => applyDatePreset("month-start")}>Month Start</Button>
+                <Button variant="outline" size="sm" onClick={() => applyDatePreset("today")}>{t("attendance.today")}</Button>
+                <Button variant="outline" size="sm" onClick={() => applyDatePreset("yesterday")}>{t("attendance.yesterday")}</Button>
+                <Button variant="outline" size="sm" onClick={() => applyDatePreset("week-start")}>{t("attendance.weekStart")}</Button>
+                <Button variant="outline" size="sm" onClick={() => applyDatePreset("month-start")}>{t("attendance.monthStart")}</Button>
               </div>
             </CardContent>
           </Card>
 
           <Card className="border-border/60 shadow-sm">
             <CardHeader>
-              <CardTitle className="text-base">Bulk Attendance Action</CardTitle>
+              <CardTitle className="text-base">{t("attendance.bulkAction")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="grid gap-3 md:grid-cols-[220px_1fr] md:items-center">
                 <Select value={bulkStatus} onValueChange={(value) => setBulkStatus(value as AttendanceStatus)}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Status for bulk update" />
+                    <SelectValue placeholder={t("attendance.selectStatusPlaceholder")} />
                   </SelectTrigger>
                   <SelectContent>
                     {Object.entries(attendanceStatusConfig).map(([status, config]) => (
                       <SelectItem key={status} value={status}>
-                        {config.label}
+                        {t(config.labelKey)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("today")}>Today</Button>
-                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("last-7")}>Last 7 Days</Button>
-                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("week-to-date")}>Week to Date</Button>
-                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("month-to-date")}>Month to Date</Button>
+                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("today")}>{t("attendance.today")}</Button>
+                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("last-7")}>{t("attendance.last7Days")}</Button>
+                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("week-to-date")}>{t("attendance.weekToDate")}</Button>
+                  <Button variant="outline" size="sm" disabled={isBulkUpdating} onClick={() => handleBulkAttendance("month-to-date")}>{t("attendance.monthToDate")}</Button>
                 </div>
               </div>
               <p className="mt-3 text-xs text-muted-foreground">
-                Uses existing live API flow: existing records are updated, missing records are created.
+                {t("attendance.bulkHint")}
               </p>
             </CardContent>
           </Card>
@@ -536,22 +541,22 @@ export function AttendanceCalendar() {
                 {Object.entries(attendanceStatusConfig).map(([status, config]) => (
                   <div key={status} className="flex items-center gap-2">
                     <div className={`w-3 h-3 rounded-full ${config.color}`} />
-                    <span className="text-sm">{config.label}</span>
+                    <span className="text-sm">{t(config.labelKey)}</span>
                   </div>
                 ))}
               </div>
               <div className="mt-4 rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1 font-medium text-foreground">
                   <Activity className="h-3.5 w-3.5" />
-                  Tip:
+                  {t("attendance.tipLabel")}
                 </span>{" "}
-                click any date to add or update attendance instantly.
+                {t("attendance.tipText")}
               </div>
               {monthAttendance.size === 0 && (
                 <div className="mt-4 rounded-xl border border-dashed px-4 py-6 text-center">
                   <CalendarDays className="mx-auto h-8 w-8 text-muted-foreground" />
-                  <p className="mt-2 text-sm font-medium">No Attendance Yet for This Month</p>
-                  <p className="text-xs text-muted-foreground">Use presets above or click on any date to start marking attendance.</p>
+                  <p className="mt-2 text-sm font-medium">{t("attendance.noAttendanceMonth")}</p>
+                  <p className="text-xs text-muted-foreground">{t("attendance.noAttendanceMonthDesc")}</p>
                 </div>
               )}
             </CardContent>
@@ -563,7 +568,7 @@ export function AttendanceCalendar() {
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
                   <span>
-                    {editingAttendance ? "Edit" : "Mark"} Attendance for {format(selectedDate, "MMMM dd, yyyy")}
+                    {editingAttendance ? t("attendance.updateAttendance") : t("attendance.markAttendance")} - {format(selectedDate, "MMMM dd, yyyy")}
                   </span>
                   {editingAttendance && (
                     <Button
@@ -573,13 +578,13 @@ export function AttendanceCalendar() {
                       className="flex items-center gap-2 text-red-600 hover:text-red-700"
                     >
                       <Trash2 className="h-4 w-4" />
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   )}
                 </CardTitle>
                 {editingAttendance && (
                   <p className="text-sm text-muted-foreground">
-                    Current status: <Badge variant="outline">{attendanceStatusConfig[editingAttendance.status as keyof typeof attendanceStatusConfig]?.label}</Badge>
+                    {t("attendance.currentStatus")} <Badge variant="outline">{t(attendanceStatusConfig[editingAttendance.status as keyof typeof attendanceStatusConfig]?.labelKey || "")}</Badge>
                   </p>
                 )}
               </CardHeader>
@@ -588,14 +593,14 @@ export function AttendanceCalendar() {
                   <div className="flex-1">
                     <Select value={selectedStatus} onValueChange={setSelectedStatus}>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select attendance status" />
+                        <SelectValue placeholder={t("attendance.selectStatusPlaceholder")} />
                       </SelectTrigger>
                       <SelectContent>
                         {Object.entries(attendanceStatusConfig).map(([status, config]) => (
                           <SelectItem key={status} value={status}>
                             <div className="flex items-center gap-2">
                               <div className={`w-3 h-3 rounded-full ${config.color}`} />
-                              {config.label}
+                              {t(config.labelKey)}
                             </div>
                           </SelectItem>
                         ))}
@@ -607,10 +612,10 @@ export function AttendanceCalendar() {
                     disabled={!selectedStatus || createAttendanceMutation.isPending || updateAttendanceMutation.isPending}
                   >
                     {createAttendanceMutation.isPending || updateAttendanceMutation.isPending 
-                      ? "Processing..." 
+                      ? t("common.processing") 
                       : editingAttendance 
-                        ? "Update Attendance" 
-                        : "Mark Attendance"
+                        ? t("attendance.updateAttendance") 
+                        : t("attendance.markAttendance")
                     }
                   </Button>
                   <Button
@@ -621,7 +626,7 @@ export function AttendanceCalendar() {
                       setEditingAttendance(null)
                     }}
                   >
-                    Cancel
+                    {t("common.cancel")}
                   </Button>
                 </div>
               </CardContent>
@@ -631,7 +636,7 @@ export function AttendanceCalendar() {
           {/* Monthly Summary */}
           <Card className="border-border/60 shadow-sm">
             <CardHeader>
-              <CardTitle>Monthly Summary</CardTitle>
+              <CardTitle>{t("attendance.monthlySummary")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -641,7 +646,7 @@ export function AttendanceCalendar() {
                   return (
                     <div key={status} className="text-center">
                       <div className={`text-2xl font-bold ${config.textColor}`}>{count}</div>
-                      <p className="text-sm text-muted-foreground">{config.label}</p>
+                      <p className="text-sm text-muted-foreground">{t(config.labelKey)}</p>
                     </div>
                   )
                 })}
@@ -655,19 +660,18 @@ export function AttendanceCalendar() {
       <AlertDialog open={showResetDialog} onOpenChange={setShowResetDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Reset Today&apos;s Attendance</AlertDialogTitle>
+            <AlertDialogTitle>{t("attendance.resetDialogTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
-              This will delete all attendance records for today ({format(new Date(), "MMMM dd, yyyy")}). 
-              This action cannot be undone.
+              {t("attendance.resetDialogDesc")} ({format(new Date(), "MMMM dd, yyyy")})
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleResetAttendance}
               className="bg-red-600 hover:bg-red-700"
             >
-              Reset Attendance
+              {t("attendance.resetToday")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -680,24 +684,24 @@ export function AttendanceCalendar() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Attendance Record</AlertDialogTitle>
+            <AlertDialogTitle>{t("attendance.deleteDialogTitle")}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete this attendance record? This action cannot be undone.
+              {t("attendance.deleteDialogDesc")}
               {showDeleteDialog.attendance && (
                 <div className="mt-2 p-2 bg-muted rounded">
-                  <p><strong>Date:</strong> {showDeleteDialog.attendance.date}</p>
-                  <p><strong>Status:</strong> {attendanceStatusConfig[showDeleteDialog.attendance.status as keyof typeof attendanceStatusConfig]?.label}</p>
+                  <p><strong>{showDeleteDialog.attendance.date}</strong></p>
+                  <p>{t(attendanceStatusConfig[showDeleteDialog.attendance.status as keyof typeof attendanceStatusConfig]?.labelKey || "")}</p>
                 </div>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => showDeleteDialog.attendance && handleDeleteAttendance(showDeleteDialog.attendance)}
               className="bg-red-600 hover:bg-red-700"
             >
-              Delete
+              {t("common.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

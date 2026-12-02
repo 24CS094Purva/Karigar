@@ -1,15 +1,24 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
+import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { Database, FolderOpen, HardDrive, CheckCircle, AlertCircle, Download, Upload, Settings, RefreshCcw } from "lucide-react"
+import {
+  Database,
+  CheckCircle,
+  AlertCircle,
+  Download,
+  RefreshCcw,
+  ArrowLeft,
+  ShieldCheck,
+  FileSpreadsheet,
+} from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useLanguage } from "@/components/language-provider"
 
 interface DatabaseSetupProps {
   onSetupComplete?: () => void
@@ -20,296 +29,274 @@ interface DatabaseStats {
   attendance: number
   credits: number
   tasks: number
+  history: number
+}
+
+interface DatabaseInfo {
+  database: string
+  readyState: string
+  status: string
+  stats: DatabaseStats
 }
 
 export default function DatabaseSetup({ onSetupComplete }: DatabaseSetupProps) {
-  const [currentPath, setCurrentPath] = useState<string>("")
-  const [customPath, setCustomPath] = useState<string>("")
+  const { t } = useLanguage()
+  const [info, setInfo] = useState<DatabaseInfo | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isFetchingInfo, setIsFetchingInfo] = useState(true)
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle")
   const [message, setMessage] = useState("")
-  const [dbStats, setDbStats] = useState<DatabaseStats | null>(null)
 
-  useEffect(() => {
-    fetchDatabaseInfo()
-  }, [])
-
-  const fetchDatabaseInfo = async () => {
+  const fetchDatabaseInfo = useCallback(async () => {
     setIsFetchingInfo(true)
     try {
-      const response = await fetch("/api/database/info")
+      const response = await fetch("/api/database/info", { cache: "no-store" })
       const data = await response.json()
-      if (data.success) {
-        setCurrentPath(data.data.path)
-        setDbStats(data.data.stats)
+      if (response.ok && data.success && data.data) {
+        setInfo(data.data)
+      } else {
+        setStatus("error")
+        setMessage(data?.error || t("db.accessError"))
       }
-    } catch (error) {
-      console.error("Failed to fetch database info:", error)
+    } catch {
+      setStatus("error")
+      setMessage(t("db.accessError"))
     } finally {
       setIsFetchingInfo(false)
     }
-  }
+  }, [t])
 
-  const handleSetDatabasePath = async () => {
-    if (!customPath.trim()) {
-      setStatus("error")
-      setMessage("Please enter a valid path")
-      return
-    }
+  useEffect(() => {
+    fetchDatabaseInfo()
+  }, [fetchDatabaseInfo])
 
-    // Basic path validation
-    const trimmedPath = customPath.trim()
-    if (trimmedPath.length < 3) {
-      setStatus("error")
-      setMessage("Path is too short. Please provide a valid file path.")
-      return
-    }
-
-    // Check if path ends with .db, if not add it
-    let finalPath = trimmedPath
-    if (!finalPath.endsWith('.db')) {
-      finalPath = finalPath.endsWith('/') || finalPath.endsWith('\\') 
-        ? finalPath + 'employee_management.db'
-        : finalPath + '/employee_management.db'
-    }
-
+  const handleVerifyConnection = async () => {
     setIsLoading(true)
     setStatus("idle")
     setMessage("")
 
     try {
-      const response = await fetch("/api/database/setup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: finalPath }),
-      })
-
+      const response = await fetch("/api/database/setup", { method: "POST" })
       const data = await response.json()
 
-      if (data.success) {
+      if (response.ok && data.success) {
         setStatus("success")
-        setMessage(`Database location updated successfully! New path: ${data.data.path}`)
-        setCurrentPath(data.data.path)
-        setCustomPath("") // Clear the input
-        await fetchDatabaseInfo() // Refresh the info
-        onSetupComplete?.()
+        setMessage(data.data.message)
+        await fetchDatabaseInfo()
       } else {
         setStatus("error")
-        setMessage(data.error || "Failed to set database path. Please check the path and permissions.")
+        setMessage(data.error || t("db.accessError"))
       }
-    } catch (error) {
-      console.error("Database setup error:", error)
+    } catch {
       setStatus("error")
-      setMessage("Failed to connect to server. Please try again.")
+      setMessage(t("db.accessError"))
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleBackup = async () => {
+  const handleExportDownload = async (format: "json" | "csv") => {
     setIsLoading(true)
+    setStatus("idle")
+    setMessage("")
+
+    try {
+      const response = await fetch("/api/user/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format }),
+      })
+
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}))
+        setStatus("error")
+        setMessage(err.error || "Export failed")
+        return
+      }
+
+      const blob = await response.blob()
+      const url = window.URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      const disposition = response.headers.get("Content-Disposition")
+      const filenameMatch = disposition?.match(/filename="([^"]+)"/)
+      anchor.href = url
+      anchor.download = filenameMatch?.[1] || `karigar-backup.${format}`
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+
+      setStatus("success")
+      setMessage(`Exported ${format.toUpperCase()} backup successfully.`)
+    } catch {
+      setStatus("error")
+      setMessage("Failed to export workspace data.")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleBackupCheck = async () => {
+    setIsLoading(true)
+    setStatus("idle")
+    setMessage("")
     try {
       const response = await fetch("/api/database/backup", { method: "POST" })
       const data = await response.json()
 
-      if (data.success) {
+      if (response.ok && data.success) {
         setStatus("success")
-        setMessage(`Backup created successfully at: ${data.data.backupPath}`)
+        setMessage(data.data.message)
       } else {
         setStatus("error")
-        setMessage(data.error || "Backup failed")
+        setMessage(data.error || "Backup check failed")
       }
     } catch {
       setStatus("error")
-      setMessage("Failed to create backup")
+      setMessage("Failed to check backup status")
     } finally {
       setIsLoading(false)
     }
   }
 
-  const getRecommendedPaths = () => {
-    const platform = navigator.platform.toLowerCase()
-    if (platform.includes("win")) {
-      return [
-        "C:\\Users\\Public\\Documents\\EmployeeManagement",
-        "C:\\EmployeeManagement",
-        "D:\\EmployeeManagement",
-      ]
-    } else if (platform.includes("mac")) {
-      return [
-        "/Users/Shared/EmployeeManagement",
-        "/Applications/EmployeeManagement",
-        "/tmp/EmployeeManagement",
-      ]
-    } else {
-      return [
-        "/home/shared/EmployeeManagement", 
-        "/opt/EmployeeManagement", 
-        "/tmp/EmployeeManagement"
-      ]
-    }
-  }
-
-  const handleQuickSetPath = (path: string) => {
-    setCustomPath(path)
-  }
+  const isConnected = info?.status === "connected"
 
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-6">
+    <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-sky-50 via-white to-lime-50 p-5 shadow-sm dark:from-sky-950/30 dark:via-slate-900 dark:to-lime-950/20">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Database Control</p>
-            <h1 className="text-3xl font-bold">Database Configuration</h1>
-            <p className="text-muted-foreground">Configure storage location, review record counts, and run backups safely.</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("db.eyebrow")}</p>
+            <h1 className="text-2xl sm:text-3xl font-bold mt-1">{t("db.title")}</h1>
+            <p className="text-sm text-muted-foreground mt-1">{t("db.subtitle")}</p>
           </div>
-          <Button variant="outline" onClick={fetchDatabaseInfo} disabled={isLoading}>
-            <RefreshCcw className="h-4 w-4 mr-2" />
-            Refresh Status
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/dashboard">
+              <Button variant="outline">
+                <ArrowLeft className="h-4 w-4 mr-2" />
+                {t("db.backToDashboard")}
+              </Button>
+            </Link>
+            <Button variant="outline" onClick={fetchDatabaseInfo} disabled={isLoading || isFetchingInfo}>
+              <RefreshCcw className="h-4 w-4 mr-2" />
+              {t("db.refresh")}
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Current Database Status */}
       <Card className="border-border/60 shadow-sm">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <CheckCircle className="h-5 w-5 text-green-600" />
-            Current Database Status
+          <CardTitle className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Database className="h-5 w-5 text-sky-500" />
+              {t("db.connectionStatus")}
+            </span>
+            {info && (
+              <Badge variant={isConnected ? "default" : "destructive"}>
+                {isConnected ? t("db.connected") : t("db.disconnected")}
+              </Badge>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <Label>Database Location:</Label>
-            <Badge variant="outline" className="font-mono text-xs">
-              {currentPath || "Not configured"}
-            </Badge>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <span className="text-muted-foreground">{t("db.engine")}</span>
+              <Badge variant="outline" className="font-mono text-xs">
+                {info?.database || "MongoDB"}
+              </Badge>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <span className="text-muted-foreground">{t("db.state")}</span>
+              <Badge variant="outline" className="font-mono text-xs capitalize">
+                {info?.readyState || "..."}
+              </Badge>
+            </div>
           </div>
 
-          {isFetchingInfo && !dbStats && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {Array.from({ length: 4 }).map((_, idx) => (
-                <div key={`db-stats-skeleton-${idx}`} className="rounded-lg border bg-muted/50 p-3">
-                  <Skeleton className="h-8 w-12 mx-auto" />
-                  <Skeleton className="h-3 w-20 mx-auto mt-2" />
+          <div>
+            <p className="text-sm font-medium mb-3">{t("db.workspaceRecords")}</p>
+            {isFetchingInfo && !info?.stats ? (
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div key={`db-stats-skeleton-${idx}`} className="rounded-lg border bg-muted/50 p-3">
+                    <Skeleton className="h-8 w-12 mx-auto" />
+                    <Skeleton className="h-3 w-20 mx-auto mt-2" />
+                  </div>
+                ))}
+              </div>
+            ) : info?.stats ? (
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div className="text-center p-3 rounded-lg border bg-muted/40">
+                  <div className="text-2xl font-bold text-blue-500">{info.stats.employees}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{t("db.employees")}</div>
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="text-center p-3 rounded-lg border bg-muted/40">
+                  <div className="text-2xl font-bold text-green-500">{info.stats.attendance}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{t("db.attendance")}</div>
+                </div>
+                <div className="text-center p-3 rounded-lg border bg-muted/40">
+                  <div className="text-2xl font-bold text-orange-500">{info.stats.credits}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{t("db.credits")}</div>
+                </div>
+                <div className="text-center p-3 rounded-lg border bg-muted/40">
+                  <div className="text-2xl font-bold text-purple-500">{info.stats.tasks}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{t("db.tasks")}</div>
+                </div>
+                <div className="text-center p-3 rounded-lg border bg-muted/40 col-span-2 md:col-span-1">
+                  <div className="text-2xl font-bold text-cyan-500">{info.stats.history}</div>
+                  <div className="text-xs text-muted-foreground mt-1">{t("db.history")}</div>
+                </div>
+              </div>
+            ) : null}
+          </div>
 
-          {dbStats && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="text-center p-3 rounded-lg border bg-muted/50">
-                <div className="text-2xl font-bold text-blue-600">{dbStats.employees}</div>
-                <div className="text-sm text-muted-foreground">Employees</div>
-              </div>
-              <div className="text-center p-3 rounded-lg border bg-muted/50">
-                <div className="text-2xl font-bold text-green-600">{dbStats.attendance}</div>
-                <div className="text-sm text-muted-foreground">Attendance Records</div>
-              </div>
-              <div className="text-center p-3 rounded-lg border bg-muted/50">
-                <div className="text-2xl font-bold text-orange-600">{dbStats.credits}</div>
-                <div className="text-sm text-muted-foreground">Credits</div>
-              </div>
-              <div className="text-center p-3 rounded-lg border bg-muted/50">
-                <div className="text-2xl font-bold text-purple-600">{dbStats.tasks}</div>
-                <div className="text-sm text-muted-foreground">Tasks</div>
-              </div>
-            </div>
-          )}
+          <div className="pt-2">
+            <Button onClick={handleVerifyConnection} disabled={isLoading} variant="outline">
+              <ShieldCheck className="h-4 w-4 mr-2" />
+              {isLoading ? t("db.verifying") : t("db.verifyConnection")}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
-      {/* Database Location Setup */}
+      {/* Data Backup & Export */}
       <Card className="border-border/60 shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <FolderOpen className="h-5 w-5" />
-            Set Database Location
+            <Download className="h-5 w-5" />
+            {t("db.backupTitle")}
           </CardTitle>
-          <CardDescription>
-            Choose where you want to store your employee management database on your local system
-          </CardDescription>
+          <CardDescription>{t("db.backupDesc")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="database-path">Database Path</Label>
-            <div className="flex gap-2">
-              <Input
-                id="database-path"
-                placeholder="Enter full path (e.g., C:\MyCompany\EmployeeDB or /home/user/EmployeeDB)"
-                value={customPath}
-                onChange={(e) => setCustomPath(e.target.value)}
-                className="font-mono"
-              />
-              <Button onClick={handleSetDatabasePath} disabled={isLoading || !customPath.trim()} className="shrink-0">
-                <Settings className="h-4 w-4 mr-2" />
-                {isLoading ? "Setting..." : "Set Path"}
-              </Button>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              If you enter a directory path, we will automatically add the database filename. 
-              Make sure you have write permissions to the selected location.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Recommended Paths:</Label>
-            <div className="grid gap-2 md:grid-cols-2">
-              {getRecommendedPaths().map((path, index) => (
-                <Button
-                  key={index}
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleQuickSetPath(path)}
-                  className="justify-start font-mono text-xs"
-                >
-                  <HardDrive className="h-3 w-3 mr-2" />
-                  {path}
-                </Button>
-              ))}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Click on a recommended path to use it, then click &quot;Set Path&quot; to apply.
-            </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            <Button onClick={() => handleExportDownload("json")} disabled={isLoading}>
+              <Download className="h-4 w-4 mr-2" />
+              {t("db.downloadJson")}
+            </Button>
+            <Button onClick={() => handleExportDownload("csv")} disabled={isLoading} variant="outline">
+              <FileSpreadsheet className="h-4 w-4 mr-2" />
+              {t("db.downloadCsv")}
+            </Button>
+            <Button onClick={handleBackupCheck} disabled={isLoading} variant="outline">
+              <ShieldCheck className="h-4 w-4 mr-2" />
+              {t("db.checkCloudBackup")}
+            </Button>
           </div>
 
           {status !== "idle" && (
-            <Alert className={status === "success" ? "border-green-200 bg-green-50" : "border-red-200 bg-red-50"}>
+            <Alert className={status === "success" ? "border-green-500/40 bg-green-500/10" : "border-red-500/40 bg-red-500/10"}>
               {status === "success" ? (
-                <CheckCircle className="h-4 w-4 text-green-600" />
+                <CheckCircle className="h-4 w-4 text-green-500" />
               ) : (
-                <AlertCircle className="h-4 w-4 text-red-600" />
+                <AlertCircle className="h-4 w-4 text-red-500" />
               )}
-              <AlertDescription className={status === "success" ? "text-green-800" : "text-red-800"}>
-                {message}
-              </AlertDescription>
+              <AlertDescription>{message}</AlertDescription>
             </Alert>
           )}
-        </CardContent>
-      </Card>
-
-      {/* Database Management */}
-      <Card className="border-border/60 shadow-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Database className="h-5 w-5" />
-            Database Management
-          </CardTitle>
-          <CardDescription>Backup and manage your database</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <Button onClick={handleBackup} disabled={isLoading} variant="outline">
-              <Download className="h-4 w-4 mr-2" />
-              Create Backup
-            </Button>
-            <Button variant="outline" disabled>
-              <Upload className="h-4 w-4 mr-2" />
-              Restore Backup
-            </Button>
-          </div>
         </CardContent>
       </Card>
 
@@ -317,7 +304,7 @@ export default function DatabaseSetup({ onSetupComplete }: DatabaseSetupProps) {
 
       <div className="text-center">
         <Button onClick={onSetupComplete} size="lg" className="w-full sm:w-auto">
-          Continue to Application
+          {t("db.continue")}
         </Button>
       </div>
     </div>

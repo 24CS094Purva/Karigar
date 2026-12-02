@@ -8,12 +8,12 @@ import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { CreditCard, Search, Plus, DollarSign, Calendar, CheckCircle, XCircle, WalletCards } from "lucide-react"
+import { CreditCard, Search, Plus, DollarSign, Calendar, CheckCircle, XCircle, WalletCards, Trash2 } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
-import { useEmployees, useCredits, useUpdateCredit } from "@/hooks/use-api"
+import { useEmployees, useCredits, useUpdateCredit, useDeleteCredit } from "@/hooks/use-api"
 import { CreditForm } from "@/components/credit-form"
-import { addDays, endOfMonth, format, isAfter, isBefore, isSameDay } from "date-fns"
-import { toast } from "@/components/ui/use-toast"
+import { addDays, differenceInCalendarDays, endOfMonth, format, isBefore, isSameDay, isValid, parseISO, startOfDay } from "date-fns"
+import { useToast } from "@/hooks/use-toast"
 import type { Employee } from "@/lib/types"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -25,6 +25,7 @@ type CreditWithEmployee = {
 
 export function CreditManagement() {
   const { t } = useLanguage()
+  const { toast } = useToast()
   const [selectedEmployee, setSelectedEmployee] = useState<string>("all")
   const [searchTerm, setSearchTerm] = useState("")
   const [dueDatePreset, setDueDatePreset] = useState<"all" | "today" | "next7" | "monthEnd" | "overdue">("all")
@@ -41,6 +42,7 @@ export function CreditManagement() {
   const { data: employees = [], isLoading: employeesLoading } = useEmployees()
   const { data: creditsData = [], isLoading: creditsLoading, refetch: refetchCredits } = useCredits()
   const updateCreditMutation = useUpdateCredit()
+  const deleteCreditMutation = useDeleteCredit()
 
   const allCredits = useMemo(() => {
     if (!creditsData || !employees) return []
@@ -62,27 +64,32 @@ export function CreditManagement() {
       credit.employee?.role.toLowerCase().includes(searchTerm.toLowerCase()) ||
       credit.amount.toString().includes(searchTerm)
 
-    const dueDate = new Date(credit.promiseReturnDate)
+    const todayStart = startOfDay(currentDate)
+    const parsedDue = parseISO(credit.promiseReturnDate)
+    const dueDate = isValid(parsedDue) ? startOfDay(parsedDue) : startOfDay(new Date(credit.promiseReturnDate))
     const matchesDueDate =
       dueDatePreset === "all"
         ? true
         : dueDatePreset === "today"
-          ? isSameDay(dueDate, currentDate)
+          ? isSameDay(dueDate, todayStart)
           : dueDatePreset === "next7"
-            ? isAfter(dueDate, currentDate) && isBefore(dueDate, addDays(currentDate, 8))
+            ? !isBefore(dueDate, todayStart) && isBefore(dueDate, addDays(todayStart, 8))
             : dueDatePreset === "monthEnd"
-              ? isBefore(dueDate, addDays(endOfMonth(currentDate), 1))
-              : !credit.isPaid && isBefore(dueDate, currentDate)
+              ? isBefore(dueDate, addDays(startOfDay(endOfMonth(todayStart)), 1))
+              : !credit.isPaid && isBefore(dueDate, todayStart)
 
     return matchesEmployee && matchesSearch && matchesDueDate
   })
 
   // Calculate statistics
+  const todayStart = currentDate ? startOfDay(currentDate) : null
   const stats = {
     totalCredits: filteredCredits.length,
     unpaidCredits: filteredCredits.filter((c) => !c.isPaid).length,
     totalUnpaidAmount: filteredCredits.filter((c) => !c.isPaid).reduce((sum, c) => sum + c.amount, 0),
-    overdueCredits: currentDate ? filteredCredits.filter((c) => !c.isPaid && new Date(c.promiseReturnDate) < currentDate).length : 0,
+    overdueCredits: todayStart
+      ? filteredCredits.filter((c) => !c.isPaid && isBefore(startOfDay(parseISO(c.promiseReturnDate)), todayStart)).length
+      : 0,
   }
 
   const isLoading = employeesLoading || creditsLoading
@@ -119,11 +126,11 @@ export function CreditManagement() {
   }
 
   const handleBulkMarkPaid = async (scope: "filtered" | "overdue") => {
-    const now = currentDate || new Date()
+    const nowStart = startOfDay(currentDate || new Date())
     const targets = filteredCredits.filter((credit) => {
       if (credit.isPaid) return false
       if (scope === "filtered") return true
-      return isBefore(new Date(credit.promiseReturnDate), now)
+      return isBefore(startOfDay(parseISO(credit.promiseReturnDate)), nowStart)
     })
 
     if (targets.length === 0) {
@@ -198,9 +205,9 @@ export function CreditManagement() {
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-emerald-50 via-white to-amber-50 p-5 shadow-sm dark:from-emerald-950/30 dark:via-slate-900 dark:to-amber-950/20">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Credit Ledger</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("credits.liveLedger")}</p>
             <h1 className="text-2xl font-semibold mt-1">{t("credits.management")}</h1>
-            <p className="text-sm text-muted-foreground">Outstanding, overdue, and paid records sync directly with your database.</p>
+            <p className="text-sm text-muted-foreground">{t("credits.liveSubtitle")}</p>
           </div>
           <Button onClick={() => handleAddCredit()} className="w-full lg:w-auto">
             <Plus className="h-4 w-4 mr-2" />
@@ -213,55 +220,55 @@ export function CreditManagement() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Credits</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("credits.totalCredits")}</CardTitle>
             <CreditCard className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{stats.totalCredits}</div>
-            <p className="text-xs text-muted-foreground mt-1">All credit entries in current filter</p>
+            <p className="text-xs text-muted-foreground mt-1">{t("credits.allInFilter")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Unpaid Credits</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("credits.unpaidCredits")}</CardTitle>
             <XCircle className="h-4 w-4 text-red-600" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-red-600">{stats.unpaidCredits}</div>
-            <p className="text-xs text-muted-foreground mt-1">Require follow-up</p>
+            <p className="text-xs text-muted-foreground mt-1">{t("credits.requireFollowUp")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Unpaid Amount</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("credits.unpaidAmount")}</CardTitle>
             <DollarSign className="h-4 w-4 text-orange-600" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-orange-600">₹{stats.totalUnpaidAmount.toLocaleString()}</div>
-            <p className="text-xs text-muted-foreground mt-1">Total amount still due</p>
+            <p className="text-xs text-muted-foreground mt-1">{t("credits.stillDue")}</p>
           </CardContent>
         </Card>
 
         <Card className="border-border/60 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Overdue Credits</CardTitle>
+            <CardTitle className="text-sm font-medium">{t("credits.overdueCredits")}</CardTitle>
             <Calendar className="h-4 w-4 text-red-600" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-red-600">{stats.overdueCredits}</div>
-            <p className="text-xs text-muted-foreground mt-1">Past promised return date</p>
+            <p className="text-xs text-muted-foreground mt-1">{t("credits.pastPromiseDate")}</p>
           </CardContent>
         </Card>
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Active Records</h2>
-          <p className="text-sm text-muted-foreground">Search and update records instantly.</p>
+          <h2 className="text-lg font-semibold">{t("credits.activeRecords")}</h2>
+          <p className="text-sm text-muted-foreground">{t("credits.searchUpdateInstant")}</p>
         </div>
-        <Badge variant="outline" className="w-fit">Live count: {filteredCredits.length}</Badge>
+        <Badge variant="outline" className="w-fit">{t("credits.liveCount")}: {filteredCredits.length}</Badge>
       </div>
 
       {/* Filters */}
@@ -269,7 +276,7 @@ export function CreditManagement() {
         <div className="flex items-center gap-2">
           <Search className="h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search by employee name, role, or amount..."
+            placeholder={t("credits.searchPlaceholder")}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full"
@@ -277,10 +284,10 @@ export function CreditManagement() {
         </div>
         <Select value={selectedEmployee} onValueChange={setSelectedEmployee}>
           <SelectTrigger>
-            <SelectValue placeholder="Filter by employee" />
+            <SelectValue placeholder={t("credits.selectEmployeeLabel")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Employees</SelectItem>
+            <SelectItem value="all">{t("credits.allEmployees")}</SelectItem>
             {employees.map((employee) => (
               <SelectItem key={employee.id} value={employee.id}>
                 {employee.name}
@@ -290,21 +297,21 @@ export function CreditManagement() {
         </Select>
         <Select value={dueDatePreset} onValueChange={(value) => setDueDatePreset(value as typeof dueDatePreset)}>
           <SelectTrigger>
-            <SelectValue placeholder="Due date preset" />
+            <SelectValue placeholder={t("credits.allDueDates")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Due Dates</SelectItem>
-            <SelectItem value="today">Due Today</SelectItem>
-            <SelectItem value="next7">Next 7 Days</SelectItem>
-            <SelectItem value="monthEnd">Due by Month End</SelectItem>
-            <SelectItem value="overdue">Overdue Only</SelectItem>
+            <SelectItem value="all">{t("credits.allDueDates")}</SelectItem>
+            <SelectItem value="today">{t("credits.dueToday")}</SelectItem>
+            <SelectItem value="next7">{t("credits.next7Days")}</SelectItem>
+            <SelectItem value="monthEnd">{t("credits.dueMonthEnd")}</SelectItem>
+            <SelectItem value="overdue">{t("credits.overdueOnly")}</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
       <Card className="border-border/60 shadow-sm">
         <CardHeader>
-          <CardTitle className="text-base">Bulk Credit Action</CardTitle>
+          <CardTitle className="text-base">{t("credits.bulkAction")}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2">
@@ -314,7 +321,7 @@ export function CreditManagement() {
               disabled={isBulkProcessing}
               onClick={() => handleBulkMarkPaid("filtered")}
             >
-              Mark Filtered Unpaid as Paid
+              {t("credits.markFilteredPaid")}
             </Button>
             <Button
               variant="outline"
@@ -322,12 +329,9 @@ export function CreditManagement() {
               disabled={isBulkProcessing}
               onClick={() => handleBulkMarkPaid("overdue")}
             >
-              Mark Overdue as Paid
+              {t("credits.markOverduePaid")}
             </Button>
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Uses current DB flow by calling the same update credit mutation for each matching record.
-          </p>
         </CardContent>
       </Card>
 
@@ -336,32 +340,31 @@ export function CreditManagement() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <CreditCard className="h-5 w-5" />
-            Credit Records ({filteredCredits.length})
+            {t("credits.records")} ({filteredCredits.length})
           </CardTitle>
         </CardHeader>
         <CardContent>
           {filteredCredits.length === 0 ? (
             <div className="text-center py-8">
               <WalletCards className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-              <h3 className="text-lg font-medium mb-2">No credit records found</h3>
+              <h3 className="text-lg font-medium mb-2">{t("credits.noRecords")}</h3>
               <p className="text-muted-foreground mb-4">
                 {searchTerm || selectedEmployee !== "all"
-                  ? "Try adjusting your search filters"
-                  : "Start by adding a new credit record"}
+                  ? t("credits.adjustFilters")
+                  : t("credits.startAdding")}
               </p>
               <Button onClick={() => handleAddCredit()}>
                 <Plus className="h-4 w-4 mr-2" />
-                Add First Credit
+                {t("credits.addFirst")}
               </Button>
             </div>
           ) : (
             <div className="space-y-4">
               {filteredCredits.map((credit) => {
-                const promiseReturnDate = new Date(credit.promiseReturnDate)
-                const today = currentDate || new Date()
-                const diffTime = promiseReturnDate.getTime() - today.getTime()
-                const daysUntilDue = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
-                const isOverdue = daysUntilDue < 0
+                const promiseReturnDate = startOfDay(parseISO(credit.promiseReturnDate))
+                const today = startOfDay(currentDate || new Date())
+                const daysUntilDue = differenceInCalendarDays(promiseReturnDate, today)
+                const isOverdue = !credit.isPaid && daysUntilDue < 0
 
                 return (
                   <div
@@ -393,10 +396,10 @@ export function CreditManagement() {
                         <p className="text-sm text-muted-foreground">{credit.employee?.role || "Unknown Role"}</p>
                         <div className="flex items-center gap-4 mt-1">
                           <p className="text-sm text-muted-foreground">
-                            Taken: {format(new Date(credit.dateTaken), "MMM dd, yyyy")}
+                            {t("credits.taken")}: {format(new Date(credit.dateTaken), "MMM dd, yyyy")}
                           </p>
                           <p className="text-sm text-muted-foreground">
-                            Promise: {format(new Date(credit.promiseReturnDate), "MMM dd, yyyy")}
+                            {t("credits.promise")}: {format(new Date(credit.promiseReturnDate), "MMM dd, yyyy")}
                           </p>
                         </div>
                       </div>
@@ -416,10 +419,10 @@ export function CreditManagement() {
                             }`}
                           >
                             {isOverdue
-                              ? `Overdue by ${Math.abs(daysUntilDue)} days`
+                              ? `${t("credits.overdueBy")} ${Math.abs(daysUntilDue)} ${t("credits.days")}`
                               : daysUntilDue <= 0
-                                ? "Due today"
-                                : `Due in ${daysUntilDue} days`}
+                                ? t("credits.dueToday")
+                                : `${t("credits.dueIn")} ${daysUntilDue} ${t("credits.days")}`}
                           </p>
                         )}
                       </div>
@@ -432,12 +435,12 @@ export function CreditManagement() {
                           {credit.isPaid ? (
                             <>
                               <CheckCircle className="h-3 w-3" />
-                              Paid
+                              {t("credits.paid")}
                             </>
                           ) : (
                             <>
                               <XCircle className="h-3 w-3" />
-                              {isOverdue ? "Overdue" : "Unpaid"}
+                              {isOverdue ? t("dashboard.overdue") : t("credits.unpaid")}
                             </>
                           )}
                         </Badge>
@@ -449,12 +452,35 @@ export function CreditManagement() {
                             disabled={updateCreditMutation.isPending}
                           >
                             <CheckCircle className="h-4 w-4 mr-1" />
-                            Mark Paid
+                            {t("dashboard.markPaid")}
                           </Button>
                         )}
                         <Button variant="outline" size="sm" onClick={() => handleAddCredit(credit.employee || undefined)}>
                           <Plus className="h-4 w-4 mr-1" />
-                          Add Credit
+                          {t("credits.add")}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-red-600 hover:text-red-700"
+                          disabled={deleteCreditMutation.isPending}
+                          onClick={async () => {
+                            if (!confirm(`Delete ₹${credit.amount.toLocaleString()} credit record for ${credit.employee?.name || "this employee"}?`)) {
+                              return
+                            }
+                            try {
+                              await deleteCreditMutation.mutateAsync({ id: credit.id, employeeId: credit.employeeId })
+                              toast({ title: "Success", description: "Credit record deleted." })
+                            } catch (error) {
+                              toast({
+                                title: "Error",
+                                description: error instanceof Error ? error.message : "Failed to delete credit record",
+                                variant: "destructive",
+                              })
+                            }
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
                     </div>
@@ -468,7 +494,7 @@ export function CreditManagement() {
 
       {/* Credit Form Dialog */}
       <Dialog open={isCreditFormOpen} onOpenChange={setIsCreditFormOpen}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-[95vw] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t("credits.add")}</DialogTitle>
             <DialogDescription>

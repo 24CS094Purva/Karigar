@@ -9,8 +9,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { User, Mail, Phone, MapPin, Calendar, CreditCard, FileText, Download, Printer, FileSpreadsheet } from "lucide-react"
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isValid, parseISO } from "date-fns"
-import { useEmployeeTasks, useCredits, useAttendance } from "@/hooks/use-api"
+import { useEmployeeTasks, useCredits, useAttendance, useSettings } from "@/hooks/use-api"
 import { useToast } from "@/hooks/use-toast"
+import { useLanguage } from "@/components/language-provider"
 import type { Employee } from "@/lib/types"
 import { exportEmployeeToExcel } from "@/lib/excel-export"
 
@@ -56,6 +57,7 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
   const [currentDate, setCurrentDate] = useState("")
   const [currentDateObj, setCurrentDateObj] = useState<Date | null>(null)
   const { toast } = useToast()
+  const { t } = useLanguage()
 
   // Set current date on client-side only
   useEffect(() => {
@@ -65,8 +67,9 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
   }, [])
 
   const { data: tasks = [] } = useEmployeeTasks(employee.id)
-  const { data: allCredits = [] } = useCredits()
+  const { data: allCredits = [] } = useCredits(employee.id)
   const { data: allAttendance = [] } = useAttendance(employee.id)
+  const { data: settings } = useSettings()
 
   // Filter data for this employee
   const employeeCredits = allCredits.filter((credit) => credit.employeeId === employee.id)
@@ -122,9 +125,15 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
       ? (((stats.presentDays + stats.halfDays * 0.5) / stats.totalWorkingDays) * 100).toFixed(1)
       : 0
 
-  // Calculate estimated salary
+  // Calculate estimated salary using configured leave deduction rules
   const baseSalary = employee.salary || 0
-  const leaveDeduction = (stats.absentDays + stats.halfDays * 0.5) * 100
+  const leaveDays = stats.absentDays + stats.halfDays * 0.5 + stats.sickLeave
+  const deductionType = settings?.leaveDeduction?.type || "percentage"
+  const deductionValue = settings?.leaveDeduction?.value ?? 10
+  const leaveDeduction =
+    deductionType === "percentage"
+      ? (baseSalary * deductionValue * leaveDays) / 100
+      : deductionValue * leaveDays
   const creditDeduction = stats.unpaidCreditAmount
   const estimatedSalary = Math.max(0, baseSalary - leaveDeduction - creditDeduction)
 
@@ -137,9 +146,10 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
   }
 
   const handleDownloadReport = () => {
+    window.print()
     toast({
-      title: "Download Started",
-      description: "Employee report is being downloaded as PDF.",
+      title: "Save as PDF",
+      description: "Use your browser's Print dialog and choose 'Save as PDF'.",
     })
   }
 
@@ -192,7 +202,7 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
   if (!currentDate || !currentDateObj) {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-[95vw] sm:max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader className="pb-6">
             <DialogTitle className="flex items-center gap-3 text-2xl">
               <FileText className="h-6 w-6" />
@@ -209,88 +219,88 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[98vw] w-full max-h-[95vh] overflow-y-auto p-10">
-        <DialogHeader className="pb-6">
-          <DialogTitle className="flex items-center gap-3 text-2xl">
-        <FileText className="h-6 w-6" />
-        Employee Report
+      <DialogContent className="max-w-[95vw] sm:max-w-5xl w-full max-h-[92vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8">
+        <DialogHeader className="pb-4">
+          <DialogTitle className="flex items-center gap-3 text-xl sm:text-2xl">
+            <FileText className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
+            {t("report.title")}
           </DialogTitle>
-          <DialogDescription className="text-base">
-        Comprehensive performance and attendance report for {employee.name}
+          <DialogDescription className="text-sm sm:text-base">
+            {t("report.subtitle")} {employee.name}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-8">
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 p-8 bg-muted/30 rounded-lg">
-            <div className="flex items-center gap-5">
-              <Avatar className="h-24 w-24 border-2">
+        <div className="space-y-6 min-w-0">
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 sm:gap-6 p-4 sm:p-6 bg-muted/30 rounded-lg">
+            <div className="flex items-center gap-4 min-w-0">
+              <Avatar className="h-16 w-16 sm:h-20 sm:w-20 border-2 shrink-0">
                 <AvatarImage
                   src={employee.profilePhoto || `/placeholder.svg?height=96&width=96&query=${employee.name}`}
                 />
-                <AvatarFallback className="text-2xl font-semibold">
+                <AvatarFallback className="text-xl sm:text-2xl font-semibold">
                   {employee.name
                     .split(" ")
                     .map((n) => n[0])
                     .join("")}
                 </AvatarFallback>
               </Avatar>
-              <div className="space-y-2">
-                <h2 className="text-3xl font-bold">{employee.name}</h2>
-                <p className="text-lg text-muted-foreground">{employee.role}</p>
-                <p className="text-sm text-muted-foreground">Generated on {currentDate || "Loading..."}</p>
+              <div className="space-y-1 min-w-0">
+                <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold break-words">{employee.name}</h2>
+                <p className="text-base sm:text-lg text-muted-foreground">{employee.role}</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">{t("report.generatedOn")} {currentDate || t("common.loading")}</p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-2 sm:gap-3 shrink-0">
               <Button variant="outline" onClick={handleExportToExcel} className="gap-2 bg-gradient-to-r from-green-50 to-emerald-50 hover:from-green-100 hover:to-emerald-100 border-green-200">
                 <FileSpreadsheet className="h-4 w-4 text-green-600" />
-                <span className="text-green-700 font-medium">Export Excel</span>
+                <span className="text-green-700 font-medium">{t("report.exportExcel")}</span>
               </Button>
               <Button variant="outline" onClick={handlePrintReport} className="gap-2 bg-transparent">
                 <Printer className="h-4 w-4" />
-                Print
+                {t("report.print")}
               </Button>
               <Button variant="outline" onClick={handleDownloadReport} className="gap-2 bg-transparent">
                 <Download className="h-4 w-4" />
-                PDF
+                {t("report.pdf")}
               </Button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <Card className="border-2 hover:shadow-lg transition-shadow">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-base font-medium text-muted-foreground">Attendance Rate</CardTitle>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="border-2 hover:shadow-lg transition-shadow min-w-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm sm:text-base font-medium text-muted-foreground">{t("report.attendanceRate")}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2">
-                <div className="text-4xl font-bold text-green-600">{attendancePercentage}%</div>
-                <p className="text-sm text-muted-foreground">Current month</p>
+              <CardContent className="space-y-1">
+                <div className="text-2xl sm:text-3xl font-bold text-green-600">{attendancePercentage}%</div>
+                <p className="text-xs sm:text-sm text-muted-foreground">{t("report.currentMonth")}</p>
               </CardContent>
             </Card>
-            <Card className="border-2 hover:shadow-lg transition-shadow">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-base font-medium text-muted-foreground">Tasks Completed</CardTitle>
+            <Card className="border-2 hover:shadow-lg transition-shadow min-w-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm sm:text-base font-medium text-muted-foreground">{t("report.tasksCompleted")}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2">
-                <div className="text-4xl font-bold text-blue-600">{stats.completedTasks}</div>
-                <p className="text-sm text-muted-foreground">Out of {stats.totalTasks} total</p>
+              <CardContent className="space-y-1">
+                <div className="text-2xl sm:text-3xl font-bold text-blue-600">{stats.completedTasks}</div>
+                <p className="text-xs sm:text-sm text-muted-foreground">{t("report.outOfTotal")} {stats.totalTasks} {t("report.total")}</p>
               </CardContent>
             </Card>
-            <Card className="border-2 hover:shadow-lg transition-shadow">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-base font-medium text-muted-foreground">Unpaid Credits</CardTitle>
+            <Card className="border-2 hover:shadow-lg transition-shadow min-w-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm sm:text-base font-medium text-muted-foreground">{t("employee.unpaidCredits")}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2">
-                <div className="text-4xl font-bold text-orange-600">{stats.unpaidCredits}</div>
-                <p className="text-sm text-muted-foreground">₹{stats.unpaidCreditAmount.toLocaleString()} outstanding</p>
+              <CardContent className="space-y-1">
+                <div className="text-2xl sm:text-3xl font-bold text-orange-600">{stats.unpaidCredits}</div>
+                <p className="text-xs sm:text-sm text-muted-foreground">₹{stats.unpaidCreditAmount.toLocaleString()} {t("report.outstanding")}</p>
               </CardContent>
             </Card>
-            <Card className="border-2 hover:shadow-lg transition-shadow">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-base font-medium text-muted-foreground">Net Salary</CardTitle>
+            <Card className="border-2 hover:shadow-lg transition-shadow min-w-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm sm:text-base font-medium text-muted-foreground">{t("employee.netSalary")}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2">
-                <div className="text-4xl font-bold text-green-600">₹{estimatedSalary.toLocaleString()}</div>
-                <p className="text-sm text-muted-foreground">After deductions</p>
+              <CardContent className="space-y-1">
+                <div className="text-2xl sm:text-3xl font-bold text-green-600">₹{estimatedSalary.toLocaleString()}</div>
+                <p className="text-xs sm:text-sm text-muted-foreground">{t("employee.afterDeductions")}</p>
               </CardContent>
             </Card>
           </div>
@@ -299,7 +309,7 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
             <CardHeader className="pb-6">
               <CardTitle className="flex items-center gap-3 text-xl">
                 <User className="h-6 w-6" />
-                Employee Information
+                {t("report.information")}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -308,15 +318,15 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
                   <div className="flex items-start gap-4">
                     <Mail className="h-5 w-5 text-muted-foreground mt-1 flex-shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Email Address</p>
-                      <p className="text-base break-words">{employee.email || "Not provided"}</p>
+                      <p className="text-sm font-medium text-muted-foreground mb-1">{t("report.emailAddress")}</p>
+                      <p className="text-base break-words">{employee.email || t("report.notProvided")}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-4">
                     <Phone className="h-5 w-5 text-muted-foreground mt-1 flex-shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Phone Number</p>
-                      <p className="text-base break-words">{employee.mobile || "Not provided"}</p>
+                      <p className="text-sm font-medium text-muted-foreground mb-1">{t("report.phoneNumber")}</p>
+                      <p className="text-base break-words">{employee.mobile || t("report.notProvided")}</p>
                     </div>
                   </div>
                 </div>
@@ -324,14 +334,14 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
                   <div className="flex items-start gap-4">
                     <MapPin className="h-5 w-5 text-muted-foreground mt-1 flex-shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Address</p>
-                      <p className="text-base break-words">{"Not provided"}</p>
+                      <p className="text-sm font-medium text-muted-foreground mb-1">{t("report.address")}</p>
+                      <p className="text-base break-words">{t("report.notProvided")}</p>
                     </div>
                   </div>
                   <div className="flex items-start gap-4">
                     <Calendar className="h-5 w-5 text-muted-foreground mt-1 flex-shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-muted-foreground mb-1">Join Date</p>
+                      <p className="text-sm font-medium text-muted-foreground mb-1">{t("report.joinDate")}</p>
                       <p className="text-base break-words">{safeFormatDate(employee.joiningDate, "MMMM dd, yyyy")}</p>
                     </div>
                   </div>
@@ -341,46 +351,46 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
           </Card>
 
           <Tabs defaultValue="attendance" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-4 h-14">
-              <TabsTrigger value="attendance" className="text-base font-medium">
-                Attendance
+            <TabsList className="grid w-full grid-cols-4 h-12 sm:h-14">
+              <TabsTrigger value="attendance" className="text-xs sm:text-base font-medium">
+                {t("employee.attendance")}
               </TabsTrigger>
-              <TabsTrigger value="tasks" className="text-base font-medium">
-                Tasks
+              <TabsTrigger value="tasks" className="text-xs sm:text-base font-medium">
+                {t("employee.tasks")}
               </TabsTrigger>
-              <TabsTrigger value="credits" className="text-base font-medium">
-                Credits
+              <TabsTrigger value="credits" className="text-xs sm:text-base font-medium">
+                {t("employee.credits")}
               </TabsTrigger>
-              <TabsTrigger value="salary" className="text-base font-medium">
-                Salary
+              <TabsTrigger value="salary" className="text-xs sm:text-base font-medium">
+                {t("report.salaryTab")}
               </TabsTrigger>
             </TabsList>
 
             <TabsContent value="attendance" className="space-y-6">
               <Card>
                 <CardHeader className="pb-6">
-                  <CardTitle className="text-xl">Monthly Attendance Overview</CardTitle>
+                  <CardTitle className="text-xl">{t("report.monthlyAttendanceOverview")}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-8">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <div className="text-center p-5 bg-green-50 dark:bg-green-950/20 rounded-lg border border-green-200 dark:border-green-800">
                       <div className="text-3xl font-bold text-green-600 dark:text-green-400">{stats.presentDays}</div>
-                      <p className="text-sm font-medium text-green-700 dark:text-green-300 mt-1">Present Days</p>
+                      <p className="text-sm font-medium text-green-700 dark:text-green-300 mt-1">{t("employee.presentDays")}</p>
                     </div>
                     <div className="text-center p-5 bg-red-50 dark:bg-red-950/20 rounded-lg border border-red-200 dark:border-red-800">
                       <div className="text-3xl font-bold text-red-600 dark:text-red-400">{stats.absentDays}</div>
-                      <p className="text-sm font-medium text-red-700 dark:text-red-300 mt-1">Absent Days</p>
+                      <p className="text-sm font-medium text-red-700 dark:text-red-300 mt-1">{t("employee.absentDays")}</p>
                     </div>
                     <div className="text-center p-5 bg-orange-50 dark:bg-orange-950/20 rounded-lg border border-orange-200 dark:border-orange-800">
                       <div className="text-3xl font-bold text-orange-600 dark:text-orange-400">{stats.halfDays}</div>
-                      <p className="text-sm font-medium text-orange-700 dark:text-orange-300 mt-1">Half Days</p>
+                      <p className="text-sm font-medium text-orange-700 dark:text-orange-300 mt-1">{t("employee.halfDays")}</p>
                     </div>
                   </div>
 
                   <div className="space-y-5">
                     <h4 className="font-semibold text-xl flex items-center gap-3">
                       <Calendar className="h-6 w-6" />
-                      Recent Attendance
+                      {t("report.recentAttendance")}
                     </h4>
                     <div className="space-y-4">
                       {currentMonthAttendance
@@ -569,37 +579,37 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
             <TabsContent value="salary" className="space-y-6">
               <Card>
                 <CardHeader className="pb-6">
-                  <CardTitle className="text-xl">Salary Breakdown</CardTitle>
+                  <CardTitle className="text-xl">{t("employee.salaryBreakdown")}</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-8">
                     <div className="p-8 bg-gradient-to-br from-green-50 to-green-100 dark:from-green-950/20 dark:to-green-900/20 rounded-lg border-2 border-green-200 dark:border-green-800">
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                         <div>
-                          <p className="text-base text-muted-foreground font-medium mb-2">Base Salary</p>
+                          <p className="text-base text-muted-foreground font-medium mb-2">{t("employee.baseSalary")}</p>
                           <span className="text-3xl font-bold text-green-600 dark:text-green-400">₹{baseSalary.toLocaleString()}</span>
                         </div>
-                        <Badge variant="outline" className="bg-white dark:bg-slate-800 px-4 py-1.5">Monthly</Badge>
+                        <Badge variant="outline" className="bg-white dark:bg-slate-800 px-4 py-1.5">{t("report.monthly")}</Badge>
                       </div>
                     </div>
 
                     <div className="space-y-5">
                       <h4 className="font-semibold text-xl flex items-center gap-3">
                         <span className="h-2 w-2 rounded-full bg-red-500"></span>
-                        Deductions
+                        {t("report.deductions")}
                       </h4>
                       <div className="space-y-4">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 p-6 border-2 rounded-lg bg-gradient-to-br from-red-50 to-red-100 dark:from-red-950/10 dark:to-red-900/10 border-red-200 dark:border-red-900">
                           <div>
-                            <p className="font-semibold text-base">Leave Deduction</p>
-                            <p className="text-sm text-muted-foreground mt-1">{stats.absentDays + stats.halfDays * 0.5} days absent</p>
+                            <p className="font-semibold text-base">{t("employee.leaveDeduction")}</p>
+                            <p className="text-sm text-muted-foreground mt-1">{stats.absentDays + stats.halfDays * 0.5} {t("employee.absentDays")}</p>
                           </div>
                           <span className="font-bold text-red-600 dark:text-red-400 text-xl">-₹{leaveDeduction.toLocaleString()}</span>
                         </div>
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 p-6 border-2 rounded-lg bg-gradient-to-br from-red-50 to-red-100 dark:from-red-950/10 dark:to-red-900/10 border-red-200 dark:border-red-900">
                           <div>
-                            <p className="font-semibold text-base">Credit Deduction</p>
-                            <p className="text-sm text-muted-foreground mt-1">{stats.unpaidCredits} unpaid credits</p>
+                            <p className="font-semibold text-base">{t("report.creditDeduction")}</p>
+                            <p className="text-sm text-muted-foreground mt-1">{stats.unpaidCredits} {t("employee.unpaidCredits")}</p>
                           </div>
                           <span className="font-bold text-red-600 dark:text-red-400 text-xl">-₹{creditDeduction.toLocaleString()}</span>
                         </div>
@@ -609,10 +619,10 @@ export function EmployeeReport({ employee, isOpen, onClose }: EmployeeReportProp
                     <div className="p-8 bg-gradient-to-br from-green-100 to-green-200 dark:from-green-950/30 dark:to-green-900/30 rounded-lg border-2 border-green-300 dark:border-green-700 shadow-md">
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                         <div>
-                          <p className="text-base text-green-700 dark:text-green-300 font-semibold mb-2">Net Salary (This Month)</p>
+                          <p className="text-base text-green-700 dark:text-green-300 font-semibold mb-2">{t("report.netSalaryMonth")}</p>
                           <span className="text-4xl font-bold text-green-600 dark:text-green-400">₹{estimatedSalary.toLocaleString()}</span>
                         </div>
-                        <Badge className="bg-green-600 dark:bg-green-700 text-white px-4 py-1.5 text-sm">Final</Badge>
+                        <Badge className="bg-green-600 dark:bg-green-700 text-white px-4 py-1.5 text-sm">{t("report.final")}</Badge>
                       </div>
                     </div>
                   </div>

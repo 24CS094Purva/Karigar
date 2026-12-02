@@ -10,7 +10,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { useLanguage } from "@/components/language-provider"
 import { useEmployees, useCreateCredit } from "@/hooks/use-api"
 import { useToast } from "@/hooks/use-toast"
-import { addDays, endOfMonth, format, subDays } from "date-fns"
+import { addDays, endOfMonth, format, parseISO, subDays } from "date-fns"
 import type { Employee } from "@/lib/types"
 
 interface CreditFormProps {
@@ -32,14 +32,17 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
     promiseReturnDate: "",
   })
 
-  // Set current date on client-side only
+  // Sync form state whenever dialog opens or pre-selected employee changes
   useEffect(() => {
     if (!isOpen) return
-    setFormData(prev => ({
-      ...prev,
-      dateTaken: format(new Date(), "yyyy-MM-dd")
-    }))
-  }, [isOpen])
+    setFormData({
+      employeeId: employee?.id || "",
+      amount: 0,
+      dateTaken: format(new Date(), "yyyy-MM-dd"),
+      promiseReturnDate: "",
+    })
+    setErrors({})
+  }, [isOpen, employee])
 
   const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -53,8 +56,8 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
 
     // Check if promise return date is after date taken
     if (formData.dateTaken && formData.promiseReturnDate) {
-      const dateTaken = new Date(formData.dateTaken)
-      const promiseDate = new Date(formData.promiseReturnDate)
+      const dateTaken = parseISO(formData.dateTaken)
+      const promiseDate = parseISO(formData.promiseReturnDate)
       if (promiseDate <= dateTaken) {
         newErrors.promiseReturnDate = "Promise return date must be after date taken"
       }
@@ -118,19 +121,19 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
       {/* Employee Selection */}
       <Card>
         <CardHeader>
-          <CardTitle>Employee Information</CardTitle>
+          <CardTitle>{t("credits.employeeInfo")}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="employeeId">Select Employee *</Label>
+              <Label htmlFor="employeeId">{t("credits.selectEmployeeLabel")} *</Label>
               <Select
                 value={formData.employeeId}
                 onValueChange={(value) => handleInputChange("employeeId", value)}
                 disabled={!!employee} // Disable if employee is pre-selected
               >
                 <SelectTrigger className={errors.employeeId ? "border-destructive" : ""}>
-                  <SelectValue placeholder="Choose an employee" />
+                  <SelectValue placeholder={t("credits.chooseEmployee")} />
                 </SelectTrigger>
                 <SelectContent>
                   {employees.map((emp) => (
@@ -181,7 +184,7 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
                       <h3 className="font-medium">{selectedEmployee.name}</h3>
                       <p className="text-sm text-muted-foreground">{selectedEmployee.role}</p>
                       <p className="text-sm text-muted-foreground">
-                        Base Salary: ${selectedEmployee.salary.toLocaleString()}
+                        {t("employee.baseSalary")}: ₹{selectedEmployee.salary.toLocaleString()}
                       </p>
                     </div>
                   </div>
@@ -195,7 +198,7 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
       {/* Credit Details */}
       <Card>
         <CardHeader>
-          <CardTitle>Credit Details</CardTitle>
+          <CardTitle>{t("credits.details")}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -217,8 +220,8 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
             <div className="space-y-2">
               <Label htmlFor="dateTaken">{t("credits.dateTaken")} *</Label>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => applyDateTakenPreset("today")}>Today</Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => applyDateTakenPreset("yesterday")}>Yesterday</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyDateTakenPreset("today")}>{t("attendance.today")}</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyDateTakenPreset("yesterday")}>{t("attendance.yesterday")}</Button>
               </div>
               <Input
                 id="dateTaken"
@@ -233,9 +236,9 @@ export function CreditForm({ employee, isOpen, onClose }: CreditFormProps) {
             <div className="space-y-2 md:col-span-2">
               <Label htmlFor="promiseReturnDate">{t("credits.promiseReturnDate")} *</Label>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("plus7")}>+7 Days</Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("plus15")}>+15 Days</Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("monthEnd")}>End of Month</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("plus7")}>{t("credits.plus7Days")}</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("plus15")}>{t("credits.plus15Days")}</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => applyPromisePreset("monthEnd")}>{t("credits.endOfMonth")}</Button>
               </div>
               <Input
                 id="promiseReturnDate"

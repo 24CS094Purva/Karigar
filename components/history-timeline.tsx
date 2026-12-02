@@ -6,13 +6,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Clock, Undo2, User, CreditCard, CheckSquare, Calendar, Search } from "lucide-react"
+import Link from "next/link"
+import { Clock, Undo2, User, CreditCard, CheckSquare, Calendar, Search, ArrowLeft } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useToast } from "@/hooks/use-toast"
 import { format, formatDistanceToNow } from "date-fns"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useLanguage } from "@/components/language-provider"
+import { DialogDescription } from "@/components/ui/dialog"
 
 interface HistoryEntry {
   id: string
@@ -30,6 +33,7 @@ export function HistoryTimeline() {
   const [entityFilter, setEntityFilter] = useState("all")
   const [actionFilter, setActionFilter] = useState("all")
   const { toast } = useToast()
+  const { t } = useLanguage()
   const queryClient = useQueryClient()
 
   const { data: history = [], isLoading } = useQuery<HistoryEntry[]>({
@@ -110,16 +114,26 @@ export function HistoryTimeline() {
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-border/60 bg-gradient-to-r from-slate-50 via-white to-teal-50 p-5 shadow-sm dark:from-slate-950 dark:via-slate-900 dark:to-teal-950/30">
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live Audit Feed</p>
-        <h2 className="mt-1 text-2xl font-semibold">Change History</h2>
-        <p className="text-sm text-muted-foreground">Track edits across employees, attendance, credits, and tasks. Undo supported actions instantly.</p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("history.liveAudit")}</p>
+            <h2 className="mt-1 text-2xl font-semibold">{t("history.title")}</h2>
+            <p className="text-sm text-muted-foreground">{t("history.subtitle")}</p>
+          </div>
+          <Link href="/dashboard">
+            <Button variant="outline" size="sm" className="w-fit">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              {t("nav.backToDashboard")}
+            </Button>
+          </Link>
+        </div>
       </div>
 
       <Card className="border-border/60 shadow-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Clock className="h-5 w-5" />
-            Recent Changes
+            {t("history.recentChanges")}
           </CardTitle>
           <div className="grid gap-3 pt-2 md:grid-cols-[1fr_170px_170px]">
             <div className="relative">
@@ -127,31 +141,31 @@ export function HistoryTimeline() {
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search descriptions, entities, or actions"
+                placeholder={t("history.searchPlaceholder")}
                 className="pl-8"
               />
             </div>
             <Select value={entityFilter} onValueChange={setEntityFilter}>
               <SelectTrigger>
-                <SelectValue placeholder="Entity" />
+                <SelectValue placeholder={t("history.allEntities")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Entities</SelectItem>
-                <SelectItem value="employee">Employee</SelectItem>
-                <SelectItem value="attendance">Attendance</SelectItem>
-                <SelectItem value="credit">Credit</SelectItem>
-                <SelectItem value="task">Task</SelectItem>
+                <SelectItem value="all">{t("history.allEntities")}</SelectItem>
+                <SelectItem value="employee">{t("employee.name")}</SelectItem>
+                <SelectItem value="attendance">{t("employee.attendance")}</SelectItem>
+                <SelectItem value="credit">{t("employee.credits")}</SelectItem>
+                <SelectItem value="task">{t("employee.tasks")}</SelectItem>
               </SelectContent>
             </Select>
             <Select value={actionFilter} onValueChange={setActionFilter}>
               <SelectTrigger>
-                <SelectValue placeholder="Action" />
+                <SelectValue placeholder={t("history.allActions")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Actions</SelectItem>
-                <SelectItem value="create">Create</SelectItem>
-                <SelectItem value="update">Update</SelectItem>
-                <SelectItem value="delete">Delete</SelectItem>
+                <SelectItem value="all">{t("history.allActions")}</SelectItem>
+                <SelectItem value="create">{t("history.create")}</SelectItem>
+                <SelectItem value="update">{t("history.update")}</SelectItem>
+                <SelectItem value="delete">{t("history.delete")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -175,7 +189,7 @@ export function HistoryTimeline() {
               {filteredHistory.length === 0 ? (
                 <div className="text-center text-muted-foreground py-8">
                   <Clock className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>No matching history entries</p>
+                  <p>{t("history.noMatching")}</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -198,11 +212,19 @@ export function HistoryTimeline() {
                             <span className="text-xs text-muted-foreground">
                               {formatDistanceToNow(new Date(entry.timestamp), { addSuffix: true })}
                             </span>
-                            {entry.oldData != null && !entry.description.includes("(UNDONE)") && (
-                              <Button size="sm" variant="ghost" onClick={() => handleUndo(entry.id)} className="h-6 px-2">
-                                <Undo2 className="h-3 w-3" />
-                              </Button>
-                            )}
+                            {entry.oldData != null &&
+                              entry.entityId !== "bulk" &&
+                              !entry.description.includes("(UNDONE)") && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => handleUndo(entry.id)}
+                                  className="h-6 px-2"
+                                  title="Undo"
+                                >
+                                  <Undo2 className="h-3 w-3" />
+                                </Button>
+                              )}
                           </div>
                         </div>
 
@@ -215,20 +237,21 @@ export function HistoryTimeline() {
                               <p className="text-sm">{entry.description}</p>
                             </Button>
                           </DialogTrigger>
-                          <DialogContent className="max-w-2xl">
+                          <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] overflow-y-auto">
                             <DialogHeader>
-                              <DialogTitle>Change Details</DialogTitle>
+                              <DialogTitle>{t("history.details")}</DialogTitle>
+                              <DialogDescription>{entry.description}</DialogDescription>
                             </DialogHeader>
                             <div className="space-y-4">
                               <div className="grid grid-cols-2 gap-4 text-sm">
                                 <div>
-                                  <span className="font-medium">Action:</span> {entry.action}
+                                  <span className="font-medium">{t("history.allActions")}:</span> {entry.action}
                                 </div>
                                 <div>
-                                  <span className="font-medium">Entity:</span> {entry.entity}
+                                  <span className="font-medium">{t("history.allEntities")}:</span> {entry.entity}
                                 </div>
                                 <div>
-                                  <span className="font-medium">Time:</span> {format(new Date(entry.timestamp), "PPpp")}
+                                  <span className="font-medium">{t("attendance.today")}:</span> {format(new Date(entry.timestamp), "PPpp")}
                                 </div>
                                 <div>
                                   <span className="font-medium">ID:</span> {entry.entityId}
@@ -237,7 +260,7 @@ export function HistoryTimeline() {
 
                               {entry.oldData != null && (
                                 <div>
-                                  <h4 className="font-medium mb-2">Previous Data:</h4>
+                                  <h4 className="font-medium mb-2">{t("history.previousData")}</h4>
                                   <pre className="bg-muted p-3 rounded text-xs overflow-auto">
                                     {JSON.stringify(entry.oldData, null, 2)}
                                   </pre>
@@ -246,7 +269,7 @@ export function HistoryTimeline() {
 
                               {entry.newData != null && (
                                 <div>
-                                  <h4 className="font-medium mb-2">New Data:</h4>
+                                  <h4 className="font-medium mb-2">{t("history.newData")}</h4>
                                   <pre className="bg-muted p-3 rounded text-xs overflow-auto">
                                     {JSON.stringify(entry.newData, null, 2)}
                                   </pre>
