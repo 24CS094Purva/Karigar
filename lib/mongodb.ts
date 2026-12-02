@@ -1,4 +1,13 @@
 import mongoose, { type Mongoose } from 'mongoose'
+import dns from 'node:dns'
+
+if (process.env.MONGODB_URI?.startsWith('mongodb+srv://')) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1'])
+  } catch {
+    // Ignore if DNS server override is not supported in this runtime
+  }
+}
 
 declare global {
   var mongoose: {
@@ -27,6 +36,13 @@ export async function connectToDatabase() {
 
   if (!cached.promise) {
     const mongoUri = getMongoUri()
+    if (mongoUri.startsWith('mongodb+srv://')) {
+      try {
+        dns.setServers(['8.8.8.8', '1.1.1.1'])
+      } catch {
+        // Ignore if DNS server override is not supported in this runtime
+      }
+    }
     const opts = {
       bufferCommands: false,
     }
